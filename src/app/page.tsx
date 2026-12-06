@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { DEMO_VENDOR_ID } from "@/lib/ledger";
 
 export default function Home() {
   return (
@@ -8,6 +9,11 @@ export default function Home() {
       <p className="mt-4">
         <Link className="underline" href="/test">
           Test /api/voice
+        </Link>
+      </p>
+      <p className="mt-2">
+        <Link className="underline" href={`/ledger/${DEMO_VENDOR_ID}`}>
+          Demo ledger
         </Link>
       </p>
     </main>

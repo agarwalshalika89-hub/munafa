@@ -83,3 +83,27 @@ Errors return `{ "error": "..." }` with a status: 400 (bad input), 403 (channel 
 ## Testing
 
 Open `/test` on a deployment: type a message, press **Send**, check or edit the entries, then press **Confirm** to save them for the demo vendor.
+
+## Ledger page: `/ledger/<vendor_id>`
+
+A mobile-first page (works at 360px) that reads the ledger on the server. Until vendor access (link and PIN) is built, only the demo vendor `00000000-0000-0000-0000-000000000001` is allowed; any other id shows "Not found". "Today" is always today in India (`Asia/Kolkata`).
+
+Every number comes from the `daily_totals` and `udhaar_balances` views or from plain sums over `entries` rows (`src/lib/ledger-calc.ts`). There's no AI on this page and no hard-coded numbers.
+
+Top of the page:
+1. **Aaj ka munafa**: today's profit from `daily_totals`, green or red, with "Bikri ₹… − kharcha ₹…". With no row for today it shows "Aaj abhi koi entry nahi" and yesterday's profit. The 🔊 button reads it aloud in Hindi with the browser's speech synthesis.
+2. **Sabse bada kharcha**: the item with the highest `stock_purchase` + `running_cost` total over today and the 6 days before (items grouped ignoring case; entries with no item grouped as "Maal" or "Kharcha"), with its share of those costs.
+3. **Udhaar**: the total `owed_to_vendor` from `udhaar_balances`; tap to see names and amounts.
+
+Below: a 7-day profit bar chart (best day highlighted; days with no row show "—"), the latest tip from `tips` (hidden if there is none), entries from the last 30 days (at most 200) grouped by day, and a progress bar toward the vendor's goal using this month's total profit.
+
+Labels are Hindi by default; the हिं/EN toggle is remembered in the browser.
+
+## `PATCH /api/entries/[id]` and `DELETE /api/entries/[id]`
+
+Used by the entry editor on the ledger page. Both check that the entry exists and belongs to the demo vendor (404 otherwise).
+
+- `PATCH` takes JSON `{ "item"?: string | null, "amount"?: number }`. `amount` must be a number ≥ 0; `item` is trimmed, at most 100 characters, and an empty value clears it. The row's `source` becomes `corrected`. Returns `{ "entry": { ... } }`.
+- `DELETE` removes the entry. Returns `{ "deleted": true }`.
+
+Errors return `{ "error": "..." }` with 400, 404, 413, 415 or 500. Logs hold only metadata.
