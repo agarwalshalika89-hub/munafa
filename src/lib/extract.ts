@@ -42,16 +42,19 @@ const RECORD_ENTRIES_TOOL: Anthropic.Tool = {
           additionalProperties: false,
         },
       },
+      nothing_today: { type: "boolean" },
       needs_clarification: { type: "boolean" },
       question: nullable({ type: "string" }),
     },
-    required: ["entries", "needs_clarification", "question"],
+    required: ["entries", "nothing_today", "needs_clarification", "question"],
     additionalProperties: false,
   },
 };
 
 const toolOutputSchema = z.object({
   entries: z.array(extractedEntrySchema).max(50),
+  // Optional so an older-shaped answer still parses; treated as false.
+  nothing_today: z.boolean().optional(),
   needs_clarification: z.boolean(),
   question: z.string().trim().max(200).nullable(),
 });
@@ -115,20 +118,28 @@ export async function extractEntries(text: string): Promise<Extraction> {
   throw new ExtractionError("Claude did not return entries. Please try again.");
 }
 
-/** Check Claude's tool input and enforce the clarification rules in code too. */
-function normalise(input: unknown): Extraction {
+/**
+ * Check Claude's tool input and enforce the clarification rules in code too.
+ * No entries means a question, unless Claude says the vendor clearly reported
+ * a day with nothing sold or bought ("aaj kuch nahi becha").
+ */
+export function normalise(input: unknown): Extraction {
   const parsed = toolOutputSchema.safeParse(input);
   if (!parsed.success) {
     throw new ExtractionError("Claude returned entries in an unexpected shape. Please try again.");
   }
   const { entries } = parsed.data;
+  const nothingToday = entries.length === 0 && parsed.data.nothing_today === true;
   let { needs_clarification, question } = parsed.data;
 
   const missingAmount = entries.find((e) => e.amount === null);
   const missingName = entries.find((e) => UDHAAR_TYPES.includes(e.type) && e.counterparty === null);
 
-  if (missingAmount || missingName || entries.length === 0) {
+  if (missingAmount || missingName || (entries.length === 0 && !nothingToday)) {
     needs_clarification = true;
+  }
+  if (nothingToday) {
+    needs_clarification = false;
   }
   if (needs_clarification && !question) {
     if (missingAmount) {

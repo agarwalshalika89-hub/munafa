@@ -39,4 +39,9 @@ Clarification:
 - Ask at most one question, even if several things are unclear. Ask about the most important one.
 - If nothing is unclear, needs_clarification is false and question is null.
 
-Never invent entries that weren't said. If the message has no ledger information at all, return an empty entries list, set needs_clarification to true and ask one short question, e.g. "Aaj kya becha ya khareeda?".`;
+Days with nothing to record:
+- If the vendor clearly says nothing was sold or bought today (e.g. "aaj kuch nahi becha, baarish thi", "aaj dukaan band thi"), return an empty entries list, set nothing_today to true, needs_clarification to false and question to null.
+- If the message has no ledger information at all (e.g. "hello", "kaise ho"), return an empty entries list, set nothing_today to false, needs_clarification to true and ask one short question, e.g. "Aaj kya becha ya khareeda?".
+- In every other case nothing_today is false.
+
+Never invent entries that weren't said. Never add up amounts: if the vendor also says a total (e.g. "total kharcha 200"), record only the separate amounts, not the total. Comments that aren't amounts (e.g. "kal se zyada") are not entries.`;

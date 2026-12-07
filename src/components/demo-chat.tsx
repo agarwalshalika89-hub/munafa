@@ -9,6 +9,7 @@ import { T, entryLabel, noopSubscribe, rs, udhaarNote } from "./ledger-view";
 const MAX_TEXT_LENGTH = 1000;
 const GREETING = "Namaste Raju! Aaj ka hisaab bhejiye.";
 const FAILED = "Kuch gadbad hui, dobara bhejiye";
+const NOTHING_TODAY = "Theek hai, aaj koi entry nahi";
 const TOO_LONG = "Sandesh bahut lamba ho gaya. Chhota karke dobara bhejiye.";
 
 const SAMPLES = [
@@ -100,9 +101,13 @@ export function DemoChat({
     setBusy(true);
     try {
       const data = (await post({ text: full })) as StepAResponse;
-      if (data.needs_clarification || data.entries.length === 0) {
+      if (data.needs_clarification) {
         setPending(data.transcript || full);
         add({ kind: "received", text: data.question || "Aaj kya becha ya khareeda?" });
+      } else if (data.entries.length === 0) {
+        // The vendor said nothing happened today: nothing to confirm or save.
+        setPending(null);
+        add({ kind: "received", text: NOTHING_TODAY });
       } else {
         setPending(null);
         add({ kind: "readback", transcript: data.transcript || full, entries: data.entries });
