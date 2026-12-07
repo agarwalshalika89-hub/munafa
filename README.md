@@ -15,6 +15,7 @@ Copy `.env.example` to `.env.local` for local development, or add the same names
 | `SUPABASE_SECRET_KEY` | Server only | Writes to `voice_notes` and `entries`. Never prefix with `NEXT_PUBLIC_` |
 | `ANTHROPIC_API_KEY` | Server only | Used to read vendor messages with Claude |
 | `ANTHROPIC_MODEL` | Server only, optional | Defaults to `claude-haiku-5-5` |
+| `EVAL_PASSWORD` | Server only, optional | Password for `/eval`. Unset turns the eval off |
 
 Files that use the secret keys import `server-only`, so the build fails if browser code ever imports them.
 
@@ -46,6 +47,8 @@ Claude reads the message with a tool call, so the output is always valid JSON. N
   "saved": false
 }
 ```
+
+If the vendor clearly says nothing happened today (e.g. "aaj kuch nahi becha"), `entries` is empty and `needs_clarification` is `false`: there is nothing to save. Any other message with no entries (e.g. "hello") gets a question.
 
 If an amount is missing, or an udhaar entry has no person's name, `needs_clarification` is `true` and `question` holds one short Hindi question (e.g. "Kisko udhaar diya?"). In that case `amount` can be `null`; fill it in before Step B.
 
@@ -84,7 +87,29 @@ Errors return `{ "error": "..." }` with a status: 400 (bad input), 403 (channel 
 
 ## Testing
 
-Open `/test` on a deployment: type a message, press **Send**, check or edit the entries, then press **Confirm** to save them for the demo vendor.
+None of the automated tests need real keys: Supabase and Claude are mocked or faked.
+
+| Command | What it runs |
+|---|---|
+| `npm run lint` | ESLint |
+| `npm run typecheck` | `next typegen`, then `tsc --noEmit` |
+| `npm test` | Vitest unit tests (`tests/unit/`: ledger sums, labels, reply and speech text, entry validation, India dates, clarification rules, eval comparison) and route tests (`tests/routes/`: `/api/voice`, `/api/entries/[id]`, `/api/demo/reset`, `/api/eval`, with Supabase replaced by an in-memory fake and Claude mocked) |
+| `npm run test:e2e` | Playwright smoke tests (`tests/e2e/`) at 360px and 1280px. It builds the app and runs it against a fake Supabase server (`tests/e2e/fake-supabase.mjs`); Step A of `/api/voice` is stubbed in the browser. Covers the demo page, chip → read-back → Badlo → Sahi hai, clarification, "nothing today", errors, demo reset, the ledger page, `/eval`, and no sideways scrolling. Screenshots go to `test-results/` (gitignored). |
+
+**CI:** `.github/workflows/ci.yml` runs lint, type check, `npm test` and the build on every pull request (and on pushes to `main`). It needs no secrets.
+
+**Claude Code skill:** `.claude/skills/test/SKILL.md` tells every Claude Code session how to test: all of the above plus the smoke tests with screenshots, then a short pass/fail report. It's used before every pull request.
+
+**By hand:** open `/test` on a deployment: type a message, press **Send**, check or edit the entries, then press **Confirm** to save them for the demo vendor.
+
+## AI accuracy eval: `/eval`
+
+Checks how well Claude reads vendor messages, using the cases in `src/lib/eval-cases.ts` (add more there). Run it on the Vercel preview whenever `src/lib/extract-prompt.ts` or `src/lib/extract.ts` changes.
+
+- Set `EVAL_PASSWORD` in Vercel (server only). Without it the eval is turned off. The page asks for the password and the server checks it, so strangers can't spend API credit.
+- **Run** checks the password, then calls `POST /api/eval` once per case, at most 3 at a time. Each call runs only Step A (the existing `extractEntries`) for one case by its id. It never accepts free text and never writes to the database.
+- A case passes when `needs_clarification` matches and, where the case lists entries, the entries match as a set on type and amount (extra or missing entries fail). Item and counterparty are compared, ignoring case, only where the case gives them. Clarification cases with no entries listed check only the question. The comparison is in `src/lib/eval-compare.ts`.
+- The page shows the score ("18/20 passed"), how long the run took, and a table of each message, pass/fail and what differed.
 
 ## Home page: "Try Munafa" (`/`)
 
