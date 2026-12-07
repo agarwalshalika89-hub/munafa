@@ -1,6 +1,6 @@
 import "server-only";
 import { supabaseAdmin } from "./supabase-admin";
-import { COST_TYPES, previousDay, todayInIndia, type ConfirmedEntry, type EntryType } from "./ledger";
+import { COST_TYPES, previousDay, todayInIndia, type ConfirmedEntry, type EntryType, type MessageSource } from "./ledger";
 
 export type BiggestCost = { type: EntryType; item: string | null; amount: number };
 
@@ -29,13 +29,14 @@ const num = (v: unknown): number => {
   return Number.isFinite(n) ? n : 0;
 };
 
-/** Insert one voice_notes row and its entries. Returns the voice note id. */
+/** Insert one voice_notes row and its entries. Returns the voice note id. The audio is never stored, so audio_url stays empty. */
 export async function saveConfirmed(params: {
   vendorId: string;
   channel: "web_demo";
   transcript: string;
   entries: ConfirmedEntry[];
   entryDate: string;
+  source: MessageSource;
 }): Promise<string> {
   const db = supabaseAdmin();
 
@@ -64,7 +65,7 @@ export async function saveConfirmed(params: {
       amount: e.amount,
       counterparty: e.counterparty,
       paid_by: e.paid_by,
-      source: "typed",
+      source: params.source,
       voice_note_id: note.id,
     }));
     const { error: entriesError } = await db.from("entries").insert(rows);

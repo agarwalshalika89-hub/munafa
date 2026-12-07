@@ -16,6 +16,8 @@ Copy `.env.example` to `.env.local` for local development, or add the same names
 | `ANTHROPIC_API_KEY` | Server only | Used to read vendor messages with Claude |
 | `ANTHROPIC_MODEL` | Server only, optional | Defaults to `claude-haiku-5-5` |
 | `EVAL_PASSWORD` | Server only, optional | Password for `/eval`. Unset turns the eval off |
+| `SARVAM_API_KEY` | Server only | Sarvam AI speech-to-text for voice notes. Unset: every voice note gets the "dobara boliye" reply |
+| `SARVAM_STT_MODEL` | Server only, optional | Defaults to `saaras:v3` (sent with `mode=codemix`; other models, like `saaras:v4`, get no `mode`) |
 
 Files that use the secret keys import `server-only`, so the build fails if browser code ever imports them.
 
@@ -26,13 +28,28 @@ Takes `multipart/form-data`. It works in two steps: read the message, then confi
 Rules for every request:
 - `channel` must be `web_demo` (`whatsapp` is turned off until the webhook signature check exists).
 - For `web_demo`, `vendor_id` must be the demo vendor `00000000-0000-0000-0000-000000000001`.
-- An `audio` field is rejected for now; send text.
 - `text` and `transcript` can be at most 1,000 characters.
-- Logs hold only metadata (vendor, channel, lengths, counts), never message text.
+- Logs hold only metadata (vendor, channel, lengths, counts, audio size, format and length), never message text, transcripts or audio.
 
 ### Step A: read the message (`confirm` absent or `false`)
 
-Fields: `vendor_id`, `channel`, `text`.
+Fields: `vendor_id`, `channel`, and either `text` or `audio` (not both).
+
+#### Voice notes (`audio`)
+
+`audio` is a file: WebM (Chrome, Android), Ogg/Opus (WhatsApp, Firefox) or MP4/M4A (Safari, iPhone), at most **2 MB** and **30 seconds** (Sarvam's limit for one request; our promise to vendors is a 20-second note).
+
+1. The format is checked from the file's first bytes, not its name or type. Anything else gets 415 (`code: "audio_format"`). Nothing is converted.
+2. The length is read from the file where it says (Ogg granule, MP4 `mvhd`/`mehd`, WebM `Duration` or last block; `src/lib/audio.ts`). Over 30 seconds (plus 0.5 s for recorder lag) gets 400 (`code: "audio_too_long"`); over 2 MB gets 413 (`code: "audio_too_large"`). If the file doesn't say, Sarvam decides.
+3. The file is sent to Sarvam AI's speech-to-text (`POST https://api.sarvam.ai/speech-to-text`, header `api-subscription-key`) as a multipart `file` with its name and type (fetch sets the `Content-Type` boundary), with `model` from `SARVAM_STT_MODEL` and `language_code=unknown`; `saaras:v3` also gets `mode=codemix`, so Hindi, English and Hinglish come back as spoken, in Latin letters, like typed messages (`src/lib/stt.ts`). The key is trimmed; a key with characters a header can't carry (spaces, quotes, "…") is refused before any request.
+   - When it fails, the log line (`event: "stt_failed"`) has `error` with the thrown error's `name`, `message` and `cause` (e.g. `ENOTFOUND`, `ECONNRESET`, a certificate error), or Sarvam's `status`, `code`, `message` and `request_id`. Never the audio, the transcript or the key.
+4. The transcript goes into the same extraction as typed text. The response is the same as for text, plus `heard` (the words heard).
+
+The audio is held in memory for the request only: never written to disk, storage or the database. `voice_notes.audio_url` stays empty.
+
+If Sarvam fails, can't be reached, `SARVAM_API_KEY` is missing (502), or it hears nothing (422), the reply is `{ "error": "Awaaz saaf nahi aayi, dobara boliye ya likh dijiye.", "code": "not_heard" }`.
+
+A spoken answer to a clarification question can send the earlier message as `previous_text`; it is read as `"<previous_text>. <heard>"` and returned as `transcript`, as the chat does for typed answers.
 
 Claude reads the message with a tool call, so the output is always valid JSON. Nothing is saved.
 
@@ -58,11 +75,11 @@ Item names are always one short, lowercase Hinglish name, the same name for the 
 
 ### Step B: confirm and save (`confirm` = `true`)
 
-Fields: `vendor_id`, `channel`, `transcript`, `entries` (a JSON string; it may be edited).
+Fields: `vendor_id`, `channel`, `transcript`, `entries` (a JSON string; it may be edited), `source` (`voice` or `typed`; default `typed`).
 
 Claude is not called. Every entry needs a known `type` and an `amount` that is a number ≥ 0; udhaar entries also need a `counterparty`. If any entry is invalid, nothing is saved and the response lists each problem by index.
 
-Then it saves one `voice_notes` row (`status = 'confirmed'`) and the entries linked to it (`entry_date` = today in India, `source = 'typed'`), and reads `daily_totals` for today and yesterday.
+Then it saves one `voice_notes` row (`status = 'confirmed'`) and the entries linked to it (`entry_date` = today in India, `source` as sent: `'voice'` for voice notes, `'typed'` otherwise), and reads `daily_totals` for today and yesterday.
 
 ```json
 {
@@ -83,24 +100,24 @@ Then it saves one `voice_notes` row (`status = 'confirmed'`) and the entries lin
 
 ### Errors
 
-Errors return `{ "error": "..." }` with a status: 400 (bad input), 403 (channel or vendor not allowed), 413/415 (wrong body), 502 (Claude failed), 500 (database failed).
+Errors return `{ "error": "..." }` with a status: 400 (bad input, or a voice note over 30 seconds), 403 (channel or vendor not allowed), 413/415 (body or voice note too large, wrong body or audio format), 422 (voice note heard nothing), 502 (Sarvam or Claude failed), 500 (database failed). Voice note errors also carry a `code` (`audio_too_large`, `audio_too_long`, `audio_format`, `not_heard`) so the chat can explain them in Hinglish.
 
 ## Testing
 
-None of the automated tests need real keys: Supabase and Claude are mocked or faked.
+None of the automated tests need real keys: Supabase, Claude and Sarvam are mocked or faked.
 
 | Command | What it runs |
 |---|---|
 | `npm run lint` | ESLint |
 | `npm run typecheck` | `next typegen`, then `tsc --noEmit` |
-| `npm test` | Vitest unit tests (`tests/unit/`: ledger sums, labels, reply and speech text, entry validation, India dates, clarification rules, eval comparison) and route tests (`tests/routes/`: `/api/voice`, `/api/entries/[id]`, `/api/demo/reset`, `/api/eval`, with Supabase replaced by an in-memory fake and Claude mocked) |
-| `npm run test:e2e` | Playwright smoke tests (`tests/e2e/`) at 360px and 1280px. It builds the app and runs it against a fake Supabase server (`tests/e2e/fake-supabase.mjs`); Step A of `/api/voice` is stubbed in the browser. Covers the demo page, chip → read-back → Badlo → Sahi hai, clarification, "nothing today", errors, demo reset, the ledger page, `/eval`, and no sideways scrolling. Screenshots go to `test-results/` (gitignored). |
+| `npm test` | Vitest unit tests (`tests/unit/`: ledger sums, labels, reply and speech text, entry validation, India dates, clarification rules, eval comparison, audio format and length checks) and route tests (`tests/routes/`: `/api/voice`, `/api/entries/[id]`, `/api/demo/reset`, `/api/eval`, with Supabase replaced by an in-memory fake and Claude and Sarvam mocked; voice notes cover WebM/Ogg/MP4 success, a real multipart request sent with Node's fetch to a local fake Sarvam, empty transcript, Sarvam failures and what gets logged, bad keys, too large, too long and wrong format, using the tiny files in `tests/helpers/audio-fixtures.ts`) |
+| `npm run test:e2e` | Playwright smoke tests (`tests/e2e/`) at 360px and 1280px. It builds the app and runs it against a fake Supabase server (`tests/e2e/fake-supabase.mjs`); Step A of `/api/voice` is stubbed in the browser. Covers the demo page, chip → read-back → Badlo → Sahi hai, voice note → "Maine suna" → Sahi hai (with a fake mic), a blocked mic, clarification, "nothing today", errors, demo reset, the ledger page, `/eval`, and no sideways scrolling. Screenshots go to `test-results/` (gitignored). |
 
 **CI:** `.github/workflows/ci.yml` runs lint, type check, `npm test` and the build on every pull request (and on pushes to `main`). It needs no secrets.
 
 **Claude Code skill:** `.claude/skills/test/SKILL.md` tells every Claude Code session how to test: all of the above plus the smoke tests with screenshots, then a short pass/fail report. It's used before every pull request.
 
-**By hand:** open `/test` on a deployment: type a message, press **Send**, check or edit the entries, then press **Confirm** to save them for the demo vendor.
+**By hand:** open `/test` on a deployment: type a message and press **Send** (or pick a voice note file, such as a WhatsApp `.ogg`, and press **Send audio**), check or edit the entries, then press **Confirm** to save them for the demo vendor.
 
 ## AI accuracy eval: `/eval`
 
@@ -116,7 +133,8 @@ Checks how well Claude reads vendor messages, using the cases in `src/lib/eval-c
 A public page, no login, that lets anyone try Munafa as Raju, the demo vendor (`00000000-0000-0000-0000-000000000001`).
 
 - Wider than 900px: a WhatsApp-style chat on the left and Raju's ledger on the right. On phones the chat is full screen; "Raju ka khata dekho" opens the ledger as a full-screen sheet.
-- Send a message with one of three sample chips or the text box. The mic button is shown but off until voice notes are built (`MicButton` in `src/components/demo-chat.tsx`).
+- Send a message with one of three sample chips, the text box, or a voice note.
+- **Voice notes:** tap the mic to start, tap again to stop; a timer shows `0:07 / 0:30` and recording stops on its own at 30 seconds (`src/components/use-recorder.ts`). The note shows as a voice bubble with a play button and its length, and under it, in small text, "Maine suna: …" so the vendor can check what was heard. Then the same read-back card and **Sahi hai**, saved with `source = voice`. If the mic is blocked or missing, the chat says so kindly and the text box and chips keep working. Recordings stay in the browser (object URLs, freed on reset).
 - Each message goes to `/api/voice` Step A. If Claude asks a question, the answer is sent together with the original text. Otherwise a read-back card lists the entries: **Badlo** makes the amounts editable, **Sahi hai** saves them with Step B.
 - After saving, the chat shows `reply_hi` with `reply_en` below and a 🔊 button. The ledger refreshes and the new entries are highlighted for 2 seconds (on phones, when the ledger is opened).
 - 🔊 reads a Devanagari version built from the summary numbers (`src/lib/speech-hi.ts`), because Hindi voices read Devanagari much better than Romanised Hindi. The ledger's 🔊 uses the same helper.

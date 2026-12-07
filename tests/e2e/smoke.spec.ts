@@ -57,6 +57,39 @@ async function recordSpeech(page: Page) {
   });
 }
 
+/**
+ * A fake microphone: getUserMedia either works or is blocked, and MediaRecorder
+ * hands back a tiny WebM header when stopped. Nothing real is recorded.
+ */
+async function fakeMic(page: Page, { blocked = false } = {}) {
+  await page.addInitScript((isBlocked) => {
+    const track = { stop() {} };
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        getUserMedia: async () => {
+          if (isBlocked) throw new DOMException("Permission denied", "NotAllowedError");
+          return { getTracks: () => [track] };
+        },
+      },
+    });
+    class FakeRecorder extends EventTarget {
+      static isTypeSupported = (t: string) => t.startsWith("audio/webm");
+      state = "inactive";
+      mimeType = "audio/webm;codecs=opus";
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        this.state = "inactive";
+        const data = new Blob([new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0, 0, 0])], { type: this.mimeType });
+        this.dispatchEvent(Object.assign(new Event("dataavailable"), { data }));
+        this.dispatchEvent(new Event("stop"));
+      }
+    }
+    Object.defineProperty(window, "MediaRecorder", { value: FakeRecorder });
+  }, blocked);
+}
+
 async function expectNoSidewaysScroll(page: Page) {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow, "page scrolls sideways").toBeLessThanOrEqual(0);
@@ -77,14 +110,14 @@ test.beforeEach(async ({ request }) => {
   expect((await request.post("/api/demo/reset")).ok()).toBe(true);
 });
 
-test("demo page loads with the chat, chips and disabled mic", async ({ page }, testInfo) => {
+test("demo page loads with the chat, chips and mic", async ({ page }, testInfo) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Try Munafa" })).toBeVisible();
   await expect(page.getByText("Namaste Raju! Aaj ka hisaab bhejiye.")).toBeVisible();
   for (const chip of ["Normal din", "Udhaar wala din", "Kharab maal wala din"]) {
     await expect(page.getByRole("button", { name: new RegExp(chip) })).toBeVisible();
   }
-  await expect(page.getByRole("button", { name: "Voice note" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Voice note" })).toBeEnabled();
   await expect(page.getByText("This is a demo. Real vendors use Munafa on WhatsApp.")).toBeVisible();
 
   if (isPhone(page)) {
@@ -137,6 +170,63 @@ test("chip → read-back → Badlo → Sahi hai saves and highlights the entries
   // The highlight lasts 2 seconds.
   await expect(highlighted).toHaveCount(0, { timeout: 4000 });
   await expectNoSidewaysScroll(page);
+});
+
+test("voice note → 'Maine suna' → read-back → Sahi hai saves as voice", async ({ page }, testInfo) => {
+  await fakeMic(page);
+  const HEARD = "aaj aloo 280 ka liya, tel 110, dhaniya pudina 40, auto 50. bikri 1400 hui";
+  await page.route("**/api/voice", async (route) => {
+    const body = route.request().postData() ?? "";
+    if (body.includes('name="confirm"')) return route.continue();
+    expect(body).toContain('name="audio"; filename="voice-note.webm"');
+    const entries = NORMAL_DAY.entries.map((e) => ({ quantity: null, unit: null, counterparty: null, paid_by: null, ...e }));
+    await route.fulfill({ json: { transcript: HEARD, heard: HEARD, entries, needs_clarification: false, question: null, saved: false } });
+  });
+  await page.goto("/");
+
+  await page.getByRole("button", { name: "Voice note" }).click();
+  await expect(page.getByRole("timer", { name: "Recording" })).toContainText("/ 0:30");
+  // While recording, the chips and the text box wait.
+  await expect(page.getByRole("button", { name: /Normal din/ })).toBeDisabled();
+  await page.waitForTimeout(1300);
+  await page.screenshot({ path: testInfo.outputPath("recording.png") });
+  await page.getByRole("button", { name: "Voice note rokiye" }).click();
+
+  await expect(page.getByRole("button", { name: "Voice note suniye" })).toBeVisible();
+  await expect(page.getByText(`Maine suna: ${HEARD}`)).toBeVisible();
+  await expect(page.getByText("Maine yeh samjha:")).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  await page.screenshot({ path: testInfo.outputPath("voice-read-back.png") });
+
+  const confirm = page.waitForRequest((r) => r.url().endsWith("/api/voice") && (r.postData() ?? "").includes('name="confirm"'));
+  await page.getByRole("button", { name: "Sahi hai", exact: true }).click();
+  expect((await confirm).postData()).toMatch(/name="source"\r\n\r\nvoice\r\n/);
+  await expect(page.getByText("Aaj ki bikri ₹1,400, kharcha ₹480, munafa ₹920.", { exact: false })).toBeVisible();
+  await expect(page.getByText("✓ Khata mein likh diya")).toBeVisible();
+});
+
+test("a voice note that wasn't heard asks the vendor to repeat", async ({ page }) => {
+  await fakeMic(page);
+  await page.route("**/api/voice", (route) =>
+    route.fulfill({ status: 422, json: { error: "Awaaz saaf nahi aayi, dobara boliye ya likh dijiye.", code: "not_heard" } }),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "Voice note" }).click();
+  await page.waitForTimeout(1200);
+  await page.getByRole("button", { name: "Voice note rokiye" }).click();
+  await expect(page.getByText("Awaaz saaf nahi aayi, dobara boliye ya likh dijiye.")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeEnabled();
+});
+
+test("a blocked mic gets a friendly message and typing still works", async ({ page }) => {
+  await fakeMic(page, { blocked: true });
+  await stubStepA(page, NORMAL_DAY);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Voice note" }).click();
+  await expect(page.getByText("Mic ki ijaazat nahi mili. Browser mein mic allow kijiye, ya likh kar bhejiye.")).toBeVisible();
+
+  await page.getByRole("button", { name: /Normal din/ }).click();
+  await expect(page.getByText("Maine yeh samjha:")).toBeVisible();
 });
 
 test("a clarification answer is sent with the original message", async ({ page }) => {

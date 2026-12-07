@@ -1,26 +1,43 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { NextResponse } from "next/server";
+import {
+  AUDIO_SECONDS_TOLERANCE,
+  MAX_AUDIO_BYTES,
+  MAX_AUDIO_SECONDS,
+  NOT_HEARD,
+  audioDurationSeconds,
+  sniffAudioFormat,
+} from "@/lib/audio";
 import { ExtractionError, extractEntries } from "@/lib/extract";
 import {
   DEMO_VENDOR_ID,
   MAX_ENTRIES,
   MAX_TEXT_LENGTH,
+  MESSAGE_SOURCES,
   confirmedEntrySchema,
   todayInIndia,
   type ConfirmedEntry,
+  type MessageSource,
 } from "@/lib/ledger";
 import { buildReplies } from "@/lib/reply";
 import { SaveError, buildSummary, saveConfirmed } from "@/lib/save";
+import { SttError, transcribe } from "@/lib/stt";
 
 export const maxDuration = 60;
 
-const MAX_BODY_BYTES = 64 * 1024;
+/** Text fields only, or text fields plus one voice note. */
+const MAX_TEXT_BODY_BYTES = 64 * 1024;
+const MAX_BODY_BYTES = MAX_AUDIO_BYTES + MAX_TEXT_BODY_BYTES;
+
+/** Machine-readable reasons a voice note was refused, so the chat can explain it. */
+type ErrorCode = "audio_too_large" | "audio_too_long" | "audio_format" | "not_heard";
 
 class RequestError extends Error {
   constructor(
     public status: number,
     message: string,
     public details?: unknown,
+    public code?: ErrorCode,
   ) {
     super(message);
   }
@@ -45,6 +62,41 @@ function readText(form: FormData, name: string): string {
     throw new RequestError(400, `${name} is too long (max ${MAX_TEXT_LENGTH} characters)`);
   }
   return value;
+}
+
+function readSource(form: FormData): MessageSource {
+  const value = readString(form, "source");
+  if (value === null) return "typed";
+  if (!(MESSAGE_SOURCES as readonly string[]).includes(value)) {
+    throw new RequestError(400, "source must be voice or typed");
+  }
+  return value as MessageSource;
+}
+
+/** Check the voice note, then turn it into text with Sarvam. The audio is kept in memory only. */
+async function readVoiceNote(file: Blob, meta: Record<string, unknown>): Promise<string> {
+  meta.audio_bytes = file.size;
+  if (file.size === 0) throw new RequestError(400, "audio is empty");
+  if (file.size > MAX_AUDIO_BYTES) {
+    throw new RequestError(413, "Voice note is too large (max 2 MB)", undefined, "audio_too_large");
+  }
+
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const format = sniffAudioFormat(bytes);
+  meta.audio_format = format;
+  if (!format) {
+    throw new RequestError(415, "Unsupported audio format. Send WebM, Ogg/Opus or MP4/M4A.", undefined, "audio_format");
+  }
+
+  const seconds = audioDurationSeconds(bytes, format);
+  meta.audio_seconds = seconds === null ? null : Math.round(seconds * 10) / 10;
+  if (seconds !== null && seconds > MAX_AUDIO_SECONDS + AUDIO_SECONDS_TOLERANCE) {
+    throw new RequestError(400, `Voice note is too long (max ${MAX_AUDIO_SECONDS} seconds)`, undefined, "audio_too_long");
+  }
+
+  const transcript = await transcribe(bytes, format);
+  meta.transcript_length = transcript.length;
+  return transcript.slice(0, MAX_TEXT_LENGTH);
 }
 
 function parseEntries(raw: string | null): ConfirmedEntry[] {
@@ -88,7 +140,7 @@ export async function POST(request: Request) {
     }
     const length = Number(request.headers.get("content-length") ?? 0);
     if (length > MAX_BODY_BYTES) {
-      throw new RequestError(413, "Request is too large. Audio is not supported yet; send text.");
+      throw new RequestError(413, "Request is too large (a voice note can be at most 2 MB)", undefined, "audio_too_large");
     }
 
     let form: FormData;
@@ -96,10 +148,6 @@ export async function POST(request: Request) {
       form = await request.formData();
     } catch {
       throw new RequestError(400, "Could not read the form data");
-    }
-
-    if (form.has("audio")) {
-      throw new RequestError(400, "Audio is not supported yet. Send the message as text.");
     }
 
     const channel = readString(form, "channel");
@@ -124,8 +172,22 @@ export async function POST(request: Request) {
     meta.step = confirm ? "confirm" : "extract";
 
     if (!confirm) {
-      // Step A: read the message with Claude. Save nothing.
-      const text = readText(form, "text");
+      // Step A: read the message (a voice note goes through Sarvam first) with Claude. Save nothing.
+      let text: string;
+      let heard: string | null = null;
+      const audio = form.get("audio");
+      if (audio !== null) {
+        if (!(audio instanceof Blob)) throw new RequestError(400, "audio must be a file");
+        if (form.has("text")) throw new RequestError(400, "Send audio or text, not both");
+        meta.input = "audio";
+        // A spoken answer to a question is read together with the earlier message, as typed answers are.
+        const previous = readString(form, "previous_text")?.trim();
+        heard = await readVoiceNote(audio, meta);
+        text = previous ? `${previous}. ${heard}`.slice(0, MAX_TEXT_LENGTH) : heard;
+      } else {
+        meta.input = "text";
+        text = readText(form, "text");
+      }
       meta.text_length = text.length;
 
       const result = await extractEntries(text);
@@ -133,6 +195,7 @@ export async function POST(request: Request) {
 
       return NextResponse.json({
         transcript: text,
+        ...(heard !== null ? { heard } : {}),
         entries: result.entries,
         needs_clarification: result.needs_clarification,
         question: result.question,
@@ -143,11 +206,13 @@ export async function POST(request: Request) {
     // Step B: validate, save, summarise. Claude is not called.
     const transcript = readText(form, "transcript");
     const entries = parseEntries(readString(form, "entries"));
+    const source = readSource(form);
     meta.text_length = transcript.length;
     meta.entries = entries.length;
+    meta.source = source;
 
     const today = todayInIndia();
-    await saveConfirmed({ vendorId, channel, transcript, entries, entryDate: today });
+    await saveConfirmed({ vendorId, channel, transcript, entries, entryDate: today, source });
     const summary = await buildSummary(vendorId, today);
     const { reply_hi, reply_en } = buildReplies(summary);
 
@@ -165,9 +230,14 @@ export async function POST(request: Request) {
     if (error instanceof RequestError) {
       log("rejected", { ...meta, status: error.status, reason: error.message });
       return NextResponse.json(
-        { error: error.message, ...(error.details ? { details: error.details } : {}) },
+        { error: error.message, ...(error.code ? { code: error.code } : {}), ...(error.details ? { details: error.details } : {}) },
         { status: error.status },
       );
+    }
+    if (error instanceof SttError) {
+      log(error.empty ? "stt_empty" : "stt_failed", { ...meta, reason: error.message, ...(error.details ? { error: error.details } : {}) });
+      const code: ErrorCode = "not_heard";
+      return NextResponse.json({ error: NOT_HEARD, code }, { status: error.empty ? 422 : 502 });
     }
     if (error instanceof ExtractionError) {
       log("extract_failed", { ...meta, reason: error.message });

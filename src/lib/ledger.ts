@@ -26,6 +26,10 @@ export const UDHAAR_TYPES: readonly EntryType[] = [
   "udhaar_repaid",
 ];
 
+/** How a message reached Step B. Saved as entries.source (the enum also has 'corrected'). */
+export const MESSAGE_SOURCES = ["voice", "typed"] as const;
+export type MessageSource = (typeof MESSAGE_SOURCES)[number];
+
 export const COST_TYPES: readonly EntryType[] = ["stock_purchase", "running_cost"];
 
 const optionalText = z
