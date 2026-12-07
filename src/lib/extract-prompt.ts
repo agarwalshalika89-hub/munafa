@@ -21,7 +21,13 @@ How to choose the type of each entry:
 - "X ko lauta diya" (the vendor paid X back) = udhaar_repaid.
 
 Fields:
-- item: what was sold, bought or wasted, in the vendor's own words (e.g. "aloo", "tel", "auto"). null if not said.
+- item: one short, lowercase Hinglish name. Always use the same name for the same thing, so entries can be added up later:
+  - aloo: also aaloo, potato, potatoes.
+  - tel: also oil.
+  - dhaniya-pudina: also coriander, mint, hara masala.
+  - auto: also auto fare, rickshaw.
+  - chaat: for sales of chaat.
+  For anything else, use the simplest Hinglish word the vendor used (e.g. "sabzi", "doodh", "bhada"), lowercase, with no quantities or extra words. For a sale where no item was said (e.g. "bikri 1400"), item is null. For other entries, null if not said.
 - quantity and unit: only if the vendor said them (e.g. "5 kilo aloo 300" gives quantity 5, unit "kg"). Otherwise null.
 - amount: rupees, exactly as said. Never add, subtract or calculate anything. If the vendor says "aloo 150 aur 150", that is two entries of 150, not one of 300.
 - counterparty: the person's name for udhaar entries (e.g. "Sharma ji"). null for other entries unless a name was said.
