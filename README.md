@@ -28,12 +28,32 @@ Takes `multipart/form-data`. It works in two steps: read the message, then confi
 Rules for every request:
 - `channel` must be `web_demo` (`whatsapp` is turned off until the webhook signature check exists).
 - For `web_demo`, `vendor_id` must be the demo vendor `00000000-0000-0000-0000-000000000001`.
-- `text` and `transcript` can be at most 1,000 characters.
+- `text` can be at most 1,000 characters; Step B's `transcript` (the whole thread) at most 3,000. Line breaks count as one character (multipart's `\r\n` is read as `\n`).
 - Logs hold only metadata (vendor, channel, lengths, counts, audio size, format and length), never message text, transcripts or audio.
 
 ### Step A: read the message (`confirm` absent or `false`)
 
-Fields: `vendor_id`, `channel`, and either `text` or `audio` (not both).
+Fields: `vendor_id`, `channel`, either `text` or `audio` (not both): what the vendor just said, and `thread` when that is an answer to a question.
+
+#### Questions and answers (`thread`)
+
+An answer is never glued onto the original text. When Step A asked a question, send the answer as `text` or `audio`, with `thread` (a JSON string): the thread so far plus the question being answered.
+
+```json
+{ "message": "aloo 300, tel 100", "clarifications": [], "question": "Bikri kitni hui?" }
+```
+
+Claude reads the original message and each question and answer as separate parts (`src/lib/thread.ts`), and returns entries for all of it. The latest answer overrides any earlier, conflicting number: "nahi, 2900" replaces 2000. The response has the updated `thread` (`{ message, clarifications: [{ question, answer }] }`) and `transcript`, the thread as text for Step B:
+
+```
+aloo 300, tel 100
+Sawaal: Bikri kitni hui?
+Jawab: 1500
+```
+
+**At most one question per message.** Once a question has been asked in a thread, `needs_clarification` is always `false` (enforced in code, `normalise` in `src/lib/extract.ts`) and the best entries come back. An amount still missing is `null`, and the read-back card asks for it.
+
+Limits: `message` and each `answer` at most 1,000 characters, each `question` at most 200, at most 2 earlier clarifications. A bad `thread` gets 400. Logs show only how many clarifications there were.
 
 #### Voice notes (`audio`)
 
@@ -49,7 +69,7 @@ The audio is held in memory for the request only: never written to disk, storage
 
 If Sarvam fails, can't be reached, `SARVAM_API_KEY` is missing (502), or it hears nothing (422), the reply is `{ "error": "Awaaz saaf nahi aayi, dobara boliye ya likh dijiye.", "code": "not_heard" }`.
 
-A spoken answer to a clarification question can send the earlier message as `previous_text`; it is read as `"<previous_text>. <heard>"` and returned as `transcript`, as the chat does for typed answers.
+A spoken answer to a question is sent the same way: `audio` plus `thread`. Its transcript becomes the newest answer.
 
 Claude reads the message with a tool call, so the output is always valid JSON. Nothing is saved.
 
@@ -69,13 +89,17 @@ If the vendor clearly says nothing happened today (e.g. "aaj kuch nahi becha"), 
 
 If an amount is missing, or an udhaar entry has no person's name, `needs_clarification` is `true` and `question` holds one short Hindi question (e.g. "Kisko udhaar diya?"). In that case `amount` can be `null`; fill it in before Step B.
 
+**Partial days are normal.** A message with only costs, or only sales, is complete: no question about the missing half.
+
+**Profit is never an entry.** If the vendor states a profit ("munafa 2000"), Claude sets `profit_mentioned`; if no sale amount was given, the question is "Aaj ki bikri kitni hui?" (also enforced in code).
+
 Claude's instructions live in `src/lib/extract-prompt.ts`; edit that file to change how messages are understood.
 
 Item names are always one short, lowercase Hinglish name, the same name for the same thing: `aloo` (aaloo, potato), `tel` (oil), `dhaniya-pudina` (coriander, mint, hara masala), `auto` (auto fare, rickshaw), `chaat` (sales of chaat). Anything else uses the simplest Hinglish word the vendor used. A sale with no item has `item: null`.
 
 ### Step B: confirm and save (`confirm` = `true`)
 
-Fields: `vendor_id`, `channel`, `transcript`, `entries` (a JSON string; it may be edited), `source` (`voice` or `typed`; default `typed`).
+Fields: `vendor_id`, `channel`, `transcript` (the `transcript` Step A returned: the whole thread), `entries` (a JSON string; it may be edited), `source` (`voice` or `typed`; default `typed`).
 
 Claude is not called. Every entry needs a known `type` and an `amount` that is a number ≥ 0; udhaar entries also need a `counterparty`. If any entry is invalid, nothing is saved and the response lists each problem by index.
 
@@ -97,6 +121,8 @@ Then it saves one `voice_notes` row (`status = 'confirmed'`) and the entries lin
 ```
 
 `vs_yesterday` is `null` when there is no row for yesterday. The replies are built from a fixed template in `src/lib/reply.ts`; Claude never writes the numbers.
+
+Until today has a sale, the reply never says "nuksaan": it is "Kharcha ₹900 likh liya. Bikri baad mein bhej dijiye." ("Costs ₹900 noted. Send today's sales later."), or "Likh liya. Bikri baad mein bhej dijiye." when there are no costs either (e.g. only udhaar). The 🔊 speech follows the same rule.
 
 ### Errors
 
@@ -126,7 +152,8 @@ Checks how well Claude reads vendor messages, using the cases in `src/lib/eval-c
 - Set `EVAL_PASSWORD` in Vercel (server only). Without it the eval is turned off. The page asks for the password and the server checks it, so strangers can't spend API credit.
 - **Run** checks the password, then calls `POST /api/eval` once per case, at most 3 at a time. Each call runs only Step A (the existing `extractEntries`) for one case by its id. It never accepts free text and never writes to the database.
 - A case passes when `needs_clarification` matches and, where the case lists entries, the entries match as a set on type and amount (extra or missing entries fail). Item and counterparty are compared, ignoring case, only where the case gives them. Clarification cases with no entries listed check only the question. The comparison is in `src/lib/eval-compare.ts`.
-- The page shows the score ("18/20 passed"), how long the run took, and a table of each message, pass/fail and what differed.
+- A case can be a thread: `clarifications: [{ question, answer }]` after the message, sent to Step A as a thread (cases 23 and 24). The page shows the questions and answers under the message.
+- The page shows the score ("22/24 passed"), how long the run took, and a table of each message, pass/fail and what differed.
 
 ## Home page: "Try Munafa" (`/`)
 
@@ -135,7 +162,7 @@ A public page, no login, that lets anyone try Munafa as Raju, the demo vendor (`
 - Wider than 900px: a WhatsApp-style chat on the left and Raju's ledger on the right. On phones the chat is full screen; "Raju ka khata dekho" opens the ledger as a full-screen sheet.
 - Send a message with one of three sample chips, the text box, or a voice note.
 - **Voice notes:** tap the mic to start, tap again to stop; a timer shows `0:07 / 0:30` and recording stops on its own at 30 seconds (`src/components/use-recorder.ts`). The note shows as a voice bubble with a play button and its length, and under it, in small text, "Maine suna: …" so the vendor can check what was heard. Then the same read-back card and **Sahi hai**, saved with `source = voice`. If the mic is blocked or missing, the chat says so kindly and the text box and chips keep working. Recordings stay in the browser (object URLs, freed on reset).
-- Each message goes to `/api/voice` Step A. If Claude asks a question, the answer is sent together with the original text. Otherwise a read-back card lists the entries: **Badlo** makes the amounts editable, **Sahi hai** saves them with Step B.
+- Each message goes to `/api/voice` Step A. If Munafa asks a question, the answer (typed or spoken) is sent with the thread: the original message and the question, never joined into one text. Only one question is asked per message. Then a read-back card lists the entries: **Badlo** makes the amounts editable, **Sahi hai** saves them with Step B. An amount still missing shows as an empty field, and an udhaar entry with no name gets a "Kiska?" field; **Sahi hai** stays off until they're filled.
 - After saving, the chat shows `reply_hi` with `reply_en` below and a 🔊 button. The ledger refreshes and the new entries are highlighted for 2 seconds (on phones, when the ledger is opened).
 - 🔊 reads a Devanagari version built from the summary numbers (`src/lib/speech-hi.ts`), because Hindi voices read Devanagari much better than Romanised Hindi. The ledger's 🔊 uses the same helper.
 - "Demo reset karo" calls `POST /api/demo/reset` and refreshes the ledger.
@@ -153,11 +180,11 @@ A mobile-first page (works at 360px) that reads the ledger on the server. Until 
 Every number comes from the `daily_totals` and `udhaar_balances` views or from plain sums over `entries` rows (`src/lib/ledger-calc.ts`). There's no AI on this page and no hard-coded numbers.
 
 Top of the page:
-1. **Aaj ka munafa**: today's profit from `daily_totals`, green or red, with "Bikri ₹… − kharcha ₹…". With no row for today it shows "Aaj abhi koi entry nahi" and yesterday's profit. The 🔊 button reads it aloud in Hindi with the browser's speech synthesis.
+1. **Aaj ka munafa**: today's profit from `daily_totals`, green or red, with "Bikri ₹… − kharcha ₹…". With no row for today it shows "Aaj abhi koi entry nahi" and yesterday's profit. Before today's first sale it shows **Aaj ka kharcha ₹…** with "Bikri abhi baaki hai", in a neutral colour: never "nuksaan" before there's a sale. The 🔊 button reads it aloud in Hindi with the browser's speech synthesis.
 2. **Sabse bada kharcha**: the item with the highest `stock_purchase` + `running_cost` total over today and the 6 days before (items grouped ignoring case; entries with no item grouped as "Maal" or "Kharcha"), with its share of those costs.
 3. **Udhaar**: the total `owed_to_vendor` from `udhaar_balances`; tap to see names and amounts.
 
-Below: a 7-day profit bar chart (full amounts like "₹1,080"; best day highlighted; days with no row show "—"), the latest tip from `tips` (hidden if there is none), entries from the last 30 days (at most 200) grouped by day, and a progress bar toward the vendor's goal using this month's total profit.
+Below: a 7-day profit bar chart (full amounts like "₹1,080"; best day highlighted; days with no row, and today before its first sale, show "—"), the latest tip from `tips` (hidden if there is none), entries from the last 30 days (at most 200) grouped by day, and a progress bar toward the vendor's goal using this month's total profit.
 
 Labels are Hindi by default; the हिं/EN toggle is remembered in the browser.
 

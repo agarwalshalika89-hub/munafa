@@ -10,6 +10,7 @@ import {
   extractedEntrySchema,
   type ExtractedEntry,
 } from "./ledger";
+import { threadToPrompt, type Thread } from "./thread";
 
 const TOOL_NAME = "record_entries";
 
@@ -43,10 +44,11 @@ const RECORD_ENTRIES_TOOL: Anthropic.Tool = {
         },
       },
       nothing_today: { type: "boolean" },
+      profit_mentioned: { type: "boolean" },
       needs_clarification: { type: "boolean" },
       question: nullable({ type: "string" }),
     },
-    required: ["entries", "nothing_today", "needs_clarification", "question"],
+    required: ["entries", "nothing_today", "profit_mentioned", "needs_clarification", "question"],
     additionalProperties: false,
   },
 };
@@ -55,6 +57,7 @@ const toolOutputSchema = z.object({
   entries: z.array(extractedEntrySchema).max(50),
   // Optional so an older-shaped answer still parses; treated as false.
   nothing_today: z.boolean().optional(),
+  profit_mentioned: z.boolean().optional(),
   needs_clarification: z.boolean(),
   question: z.string().trim().max(200).nullable(),
 });
@@ -76,11 +79,14 @@ function anthropic(): Anthropic {
   return client;
 }
 
-/** Ask Claude to turn one vendor message into entries. Claude never does arithmetic. */
-export async function extractEntries(text: string): Promise<Extraction> {
-  const messages: Anthropic.MessageParam[] = [
-    { role: "user", content: `Vendor's message:\n<message>\n${text}\n</message>` },
-  ];
+export const SALE_QUESTION = "Aaj ki bikri kitni hui?";
+
+/**
+ * Ask Claude to turn one vendor message, with any questions asked about it and
+ * their answers, into entries. Claude never does arithmetic.
+ */
+export async function extractEntries(thread: Thread): Promise<Extraction> {
+  const messages: Anthropic.MessageParam[] = [{ role: "user", content: threadToPrompt(thread) }];
 
   // tool_choice "auto": forcing a tool is rejected by some newer models, so the
   // prompt asks for the tool and we nudge once if it didn't come back.
@@ -106,7 +112,7 @@ export async function extractEntries(text: string): Promise<Extraction> {
         block.type === "tool_use" && block.name === TOOL_NAME,
     );
     if (toolUse) {
-      return normalise(toolUse.input);
+      return normalise(toolUse.input, { questionsAsked: thread.clarifications.length });
     }
 
     messages.push(
@@ -120,10 +126,16 @@ export async function extractEntries(text: string): Promise<Extraction> {
 
 /**
  * Check Claude's tool input and enforce the clarification rules in code too.
- * No entries means a question, unless Claude says the vendor clearly reported
- * a day with nothing sold or bought ("aaj kuch nahi becha").
+ * - At most ONE question per message: once a question has been asked in this
+ *   thread, there is never another. The best entries come back, and any amount
+ *   still missing is filled in on the read-back card.
+ * - Otherwise a missing amount or udhaar name means a question.
+ * - No entries means a question, unless Claude says the vendor clearly reported
+ *   a day with nothing sold or bought ("aaj kuch nahi becha").
+ * - A profit with no sale amount means asking for the sale. Profit is never an
+ *   entry. Partial days (only costs, or only sales) need no question.
  */
-export function normalise(input: unknown): Extraction {
+export function normalise(input: unknown, { questionsAsked = 0 }: { questionsAsked?: number } = {}): Extraction {
   const parsed = toolOutputSchema.safeParse(input);
   if (!parsed.success) {
     throw new ExtractionError("Claude returned entries in an unexpected shape. Please try again.");
@@ -134,18 +146,21 @@ export function normalise(input: unknown): Extraction {
 
   const missingAmount = entries.find((e) => e.amount === null);
   const missingName = entries.find((e) => UDHAAR_TYPES.includes(e.type) && e.counterparty === null);
+  const profitWithoutSale = parsed.data.profit_mentioned === true && !entries.some((e) => e.type === "sale" && e.amount !== null);
 
-  if (missingAmount || missingName || (entries.length === 0 && !nothingToday)) {
+  if (missingAmount || missingName || profitWithoutSale || (entries.length === 0 && !nothingToday)) {
     needs_clarification = true;
   }
-  if (nothingToday) {
+  if (nothingToday || questionsAsked > 0) {
     needs_clarification = false;
   }
   if (needs_clarification && !question) {
     if (missingAmount) {
-      question = missingAmount.item ? `${missingAmount.item} kitne ka tha?` : "Kitne rupaye the?";
+      question = missingAmount.type === "sale" ? SALE_QUESTION : missingAmount.item ? `${missingAmount.item} kitne ka tha?` : "Kitne rupaye the?";
     } else if (missingName) {
       question = missingName.type === "udhaar_given" ? "Kisko udhaar diya?" : "Kiske saath udhaar tha?";
+    } else if (profitWithoutSale) {
+      question = SALE_QUESTION;
     } else {
       question = "Aaj kya becha ya khareeda?";
     }

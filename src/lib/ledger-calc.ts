@@ -67,9 +67,14 @@ export function biggestCost(entries: CostEntry[]): BiggestCost | null {
 }
 
 /** One bar per day; days without a row have profit null. The highest profit is marked best. */
-export function chartDays(totals: DailyTotal[], days: string[]): ChartDay[] {
-  const byDate = new Map(totals.map((t) => [t.entry_date, t.profit]));
-  const values = days.map((date) => ({ date, profit: byDate.has(date) ? num(byDate.get(date)) : null }));
+export function chartDays(totals: DailyTotal[], days: string[], today?: string): ChartDay[] {
+  const byDate = new Map(totals.map((t) => [t.entry_date, t]));
+  const values = days.map((date) => {
+    const row = byDate.get(date);
+    // Today before its first sale is a partial day, not a loss: shown like a day with no row.
+    if (!row || (date === today && num(row.sales) <= 0)) return { date, profit: null };
+    return { date, profit: num(row.profit) };
+  });
   const present = values.filter((d) => d.profit !== null) as { date: string; profit: number }[];
   const best = present.length
     ? present.reduce((a, b) => (b.profit > a.profit ? b : a)).date

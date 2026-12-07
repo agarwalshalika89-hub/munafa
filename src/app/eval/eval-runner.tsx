@@ -4,7 +4,12 @@ import { useState } from "react";
 
 const CONCURRENCY = 3;
 
-type CaseInfo = { id: number; message: string; note: string | null };
+type CaseInfo = {
+  id: number;
+  message: string;
+  clarifications: { question: string; answer: string }[];
+  note: string | null;
+};
 
 type Row =
   | { state: "waiting" }
@@ -141,6 +146,11 @@ export function EvalRunner({ cases }: { cases: CaseInfo[] }) {
                 <td className="py-2 pr-2 text-neutral-500">{c.id}</td>
                 <td className="py-2 pr-2">
                   {c.message}
+                  {c.clarifications.map((q, i) => (
+                    <span key={i} className="mt-0.5 block border-l-2 border-neutral-300 pl-2 text-neutral-700">
+                      <span className="text-neutral-500">Q:</span> {q.question} <span className="text-neutral-500">A:</span> {q.answer}
+                    </span>
+                  ))}
                   {c.note && <span className="block text-xs text-neutral-500">{c.note}</span>}
                 </td>
                 <td className="py-2 pr-2 font-semibold">

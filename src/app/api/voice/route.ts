@@ -22,6 +22,14 @@ import {
 import { buildReplies } from "@/lib/reply";
 import { SaveError, buildSummary, saveConfirmed } from "@/lib/save";
 import { SttError, transcribe } from "@/lib/stt";
+import {
+  MAX_TRANSCRIPT_LENGTH,
+  answerThread,
+  threadContextSchema,
+  threadToTranscript,
+  type Thread,
+  type ThreadContext,
+} from "@/lib/thread";
 
 export const maxDuration = 60;
 
@@ -55,13 +63,35 @@ function readString(form: FormData, name: string): string | null {
   return value;
 }
 
-function readText(form: FormData, name: string): string {
-  const value = readString(form, name)?.trim();
+function readText(form: FormData, name: string, max = MAX_TEXT_LENGTH): string {
+  // multipart/form-data sends line breaks as \r\n; count and save them as \n.
+  const value = readString(form, name)?.replace(/\r\n?/g, "\n").trim();
   if (!value) throw new RequestError(400, `${name} is required`);
-  if (value.length > MAX_TEXT_LENGTH) {
-    throw new RequestError(400, `${name} is too long (max ${MAX_TEXT_LENGTH} characters)`);
+  if (value.length > max) {
+    throw new RequestError(400, `${name} is too long (max ${max.toLocaleString("en-IN")} characters)`);
   }
   return value;
+}
+
+/** The thread so far, sent with an answer to a question. Absent for a new message. */
+function readThreadContext(form: FormData): ThreadContext | null {
+  const raw = readString(form, "thread");
+  if (raw === null) return null;
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    throw new RequestError(400, "thread is not valid JSON");
+  }
+  const result = threadContextSchema.safeParse(data);
+  if (!result.success) {
+    throw new RequestError(
+      400,
+      "thread must be { message, clarifications: [{ question, answer }], question } within the length limits",
+      result.error.issues.map((i) => ({ field: i.path.join(".") || "thread", message: i.message })),
+    );
+  }
+  return result.data;
 }
 
 function readSource(form: FormData): MessageSource {
@@ -173,6 +203,9 @@ export async function POST(request: Request) {
 
     if (!confirm) {
       // Step A: read the message (a voice note goes through Sarvam first) with Claude. Save nothing.
+      // `text` or `audio` is what the vendor just said: a new message, or the
+      // answer to the question in `thread`.
+      const context = readThreadContext(form);
       let text: string;
       let heard: string | null = null;
       const audio = form.get("audio");
@@ -180,21 +213,22 @@ export async function POST(request: Request) {
         if (!(audio instanceof Blob)) throw new RequestError(400, "audio must be a file");
         if (form.has("text")) throw new RequestError(400, "Send audio or text, not both");
         meta.input = "audio";
-        // A spoken answer to a question is read together with the earlier message, as typed answers are.
-        const previous = readString(form, "previous_text")?.trim();
         heard = await readVoiceNote(audio, meta);
-        text = previous ? `${previous}. ${heard}`.slice(0, MAX_TEXT_LENGTH) : heard;
+        text = heard;
       } else {
         meta.input = "text";
         text = readText(form, "text");
       }
+      const thread: Thread = context ? answerThread(context, text) : { message: text, clarifications: [] };
       meta.text_length = text.length;
+      meta.clarifications = thread.clarifications.length;
 
-      const result = await extractEntries(text);
+      const result = await extractEntries(thread);
       log("ok", { ...meta, entries: result.entries.length, needs_clarification: result.needs_clarification, ms: Date.now() - started });
 
       return NextResponse.json({
-        transcript: text,
+        transcript: threadToTranscript(thread),
+        thread,
         ...(heard !== null ? { heard } : {}),
         entries: result.entries,
         needs_clarification: result.needs_clarification,
@@ -204,7 +238,7 @@ export async function POST(request: Request) {
     }
 
     // Step B: validate, save, summarise. Claude is not called.
-    const transcript = readText(form, "transcript");
+    const transcript = readText(form, "transcript", MAX_TRANSCRIPT_LENGTH);
     const entries = parseEntries(readString(form, "entries"));
     const source = readSource(form);
     meta.text_length = transcript.length;

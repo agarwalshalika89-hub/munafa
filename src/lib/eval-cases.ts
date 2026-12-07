@@ -1,6 +1,7 @@
 /**
- * Test cases for the AI accuracy eval (/eval). Each case is one vendor message
- * and the answer Step A should give. Add cases freely; ids must be unique.
+ * Test cases for the AI accuracy eval (/eval). Each case is one vendor message,
+ * optionally with the questions asked about it and the vendor's answers (a
+ * thread), and the answer Step A should give. Add cases freely; ids must be unique.
  *
  * Checked for every case: needs_clarification.
  * Checked when `entries` is given: the entries as a set on type and amount
@@ -10,6 +11,7 @@
  * missing on purpose, so only the question is checked.
  */
 import type { EntryType } from "./ledger";
+import type { Clarification } from "./thread";
 
 export type ExpectedEntry = {
   type: EntryType;
@@ -21,6 +23,8 @@ export type ExpectedEntry = {
 export type EvalCase = {
   id: number;
   message: string;
+  /** Questions already asked about the message, with the vendor's answers. */
+  clarifications?: Clarification[];
   needs_clarification: boolean;
   entries?: ExpectedEntry[];
   /** Why the case exists, shown on the eval page. */
@@ -182,5 +186,46 @@ export const EVAL_CASES: EvalCase[] = [
     needs_clarification: true,
     entries: [],
     note: "No ledger information: ask a question",
+  },
+  {
+    id: 21,
+    message: "नौ सौ रुपये खर्चा दो हज़ार रुपये बिक्री",
+    needs_clarification: false,
+    entries: [
+      { type: "running_cost", amount: 900 },
+      { type: "sale", amount: 2000 },
+    ],
+    note: "Devanagari number words; kharcha with no item is a running cost",
+  },
+  {
+    id: 22,
+    message: "auto 400, aloo 200, tel 300",
+    needs_clarification: false,
+    entries: [
+      { type: "running_cost", item: "auto", amount: 400 },
+      { type: "stock_purchase", item: "aloo", amount: 200 },
+      { type: "stock_purchase", item: "tel", amount: 300 },
+    ],
+    note: "A day with only costs is complete: no question about sales",
+  },
+  {
+    id: 23,
+    message: "aloo 300, tel 100",
+    clarifications: [{ question: "Bikri kitni hui?", answer: "1500" }],
+    needs_clarification: false,
+    entries: [
+      { type: "stock_purchase", item: "aloo", amount: 300 },
+      { type: "stock_purchase", item: "tel", amount: 100 },
+      { type: "sale", amount: 1500 },
+    ],
+    note: "Thread: the answer fills in the sale; the message's entries stay",
+  },
+  {
+    id: 24,
+    message: "bikri 2000",
+    clarifications: [{ question: "Bikri 2000 hi thi?", answer: "nahi, 2900" }],
+    needs_clarification: false,
+    entries: [{ type: "sale", amount: 2900 }],
+    note: "Thread: a correction replaces the earlier number",
   },
 ];

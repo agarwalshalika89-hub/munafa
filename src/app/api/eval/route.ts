@@ -65,7 +65,7 @@ export async function POST(request: Request) {
 
   const started = Date.now();
   try {
-    const result = await extractEntries(evalCase.message);
+    const result = await extractEntries({ message: evalCase.message, clarifications: evalCase.clarifications ?? [] });
     const { pass, differences } = compareCase(evalCase, result);
     const ms = Date.now() - started;
     log("ok", { case: evalCase.id, pass, ms });

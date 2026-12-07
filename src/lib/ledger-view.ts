@@ -131,7 +131,7 @@ export async function getLedger(vendorId: string, today: string = todayInIndia()
       })),
     ),
     udhaar: udhaarOwed(udhaar.data ?? []),
-    chart: chartDays(dailyTotals, week),
+    chart: chartDays(dailyTotals, week, today),
     tip: tip.data
       ? {
           message_hi: (tip.data.message_hi as string | null) ?? null,

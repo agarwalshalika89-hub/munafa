@@ -65,6 +65,18 @@ describe("chartDays", () => {
     ]);
   });
 
+  it("shows today as no data, not a loss, until today's first sale", () => {
+    const totals = [
+      { entry_date: "2026-12-06", sales: 0, costs: 300, profit: -300 },
+      { entry_date: "2026-12-07", sales: 0, costs: 900, profit: -900 },
+    ];
+    const out = chartDays(totals, days, "2026-12-07");
+    // An earlier day keeps its real number; only today waits for a sale.
+    expect(out.map((d) => d.profit)).toEqual([null, -300, null]);
+    const withSale = chartDays([{ entry_date: "2026-12-07", sales: 100, costs: 900, profit: -800 }], days, "2026-12-07");
+    expect(withSale[2].profit).toBe(-800);
+  });
+
   it("can pick a loss day as best when every day is a loss", () => {
     const out = chartDays([{ entry_date: "2026-12-06", sales: 0, costs: 0, profit: -50 }], days);
     expect(out.find((d) => d.best)?.date).toBe("2026-12-06");

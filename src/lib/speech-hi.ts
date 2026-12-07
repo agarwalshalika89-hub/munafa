@@ -39,6 +39,13 @@ function itemHi(item: string | null, type: EntryType): string {
 
 /** The spoken version of reply_hi (src/lib/reply.ts), sentence for sentence. */
 export function summaryToHindiSpeech(s: Summary): string {
+  // No sale yet today: costs noted, never a loss (same as reply.ts).
+  if (s.sales <= 0) {
+    return s.costs > 0
+      ? `खर्चा ${rupaye(s.costs)} लिख लिया। बिक्री बाद में भेज दीजिए।`
+      : "लिख लिया। बिक्री बाद में भेज दीजिए।";
+  }
+
   const parts: string[] = [];
   const result = s.profit >= 0 ? `मुनाफ़ा ${rupaye(s.profit)}` : `नुकसान ${rupaye(s.profit)}`;
   parts.push(`आज की बिक्री ${rupaye(s.sales)}, खर्चा ${rupaye(s.costs)}, ${result}।`);
@@ -57,10 +64,11 @@ export function summaryToHindiSpeech(s: Summary): string {
   return parts.join(" ");
 }
 
-/** The ledger's "today" line, spoken. */
-export function todayProfitSpeech(profit: number | null): string {
-  if (profit === null) return "आज अभी कोई एंट्री नहीं";
-  return `आज का ${profit < 0 ? "नुकसान" : "मुनाफ़ा"} ${rupaye(profit)}`;
+/** The ledger's "today" line, spoken. Before the first sale it's today's costs, never a loss. */
+export function todayProfitSpeech(today: { sales: number; costs: number; profit: number } | null): string {
+  if (today === null) return "आज अभी कोई एंट्री नहीं";
+  if (today.sales <= 0) return `आज का खर्चा ${rupaye(today.costs)}। बिक्री अभी बाकी है`;
+  return `आज का ${today.profit < 0 ? "नुकसान" : "मुनाफ़ा"} ${rupaye(today.profit)}`;
 }
 
 export const speechSupported = (): boolean =>

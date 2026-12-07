@@ -7,8 +7,8 @@ const a = (type: string, amount: number | null, item: string | null = null, coun
 const caseOf = (over: Partial<EvalCase>): EvalCase => ({ id: 0, message: "", needs_clarification: false, entries: [], ...over });
 
 describe("EVAL_CASES", () => {
-  it("has 20 cases with unique ids", () => {
-    expect(EVAL_CASES).toHaveLength(20);
+  it("has 24 cases with unique ids", () => {
+    expect(EVAL_CASES).toHaveLength(24);
     expect(new Set(EVAL_CASES.map((c) => c.id)).size).toBe(EVAL_CASES.length);
   });
 });
