@@ -10,7 +10,12 @@ export const metadata: Metadata = {
 export default function EvalPage() {
   return (
     <EvalRunner
-      cases={EVAL_CASES.map(({ id, message, note }) => ({ id, message, note: note ?? null }))}
+      cases={EVAL_CASES.map(({ id, message, clarifications, note }) => ({
+        id,
+        message,
+        clarifications: clarifications ?? [],
+        note: note ?? null,
+      }))}
     />
   );
 }

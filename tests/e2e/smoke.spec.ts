@@ -31,6 +31,7 @@ async function stubStepA(page: Page, answer: StubAnswer) {
     await route.fulfill({
       json: {
         transcript: text,
+        thread: { message: text, clarifications: [] },
         entries: answer.entries.map((e) => ({ quantity: null, unit: null, counterparty: null, paid_by: null, ...e })),
         needs_clarification: answer.needs_clarification ?? false,
         question: answer.question ?? null,
@@ -229,14 +230,28 @@ test("a blocked mic gets a friendly message and typing still works", async ({ pa
   await expect(page.getByText("Maine yeh samjha:")).toBeVisible();
 });
 
-test("a clarification answer is sent with the original message", async ({ page }) => {
-  let calls = 0;
+/** The value of one multipart form field in a request body. */
+const field = (body: string, name: string) => new RegExp(`name="${name}"\r\n\r\n([\\s\\S]*?)\r\n--`).exec(body)?.[1] ?? null;
+
+const stub = (e: StubEntry) => ({ quantity: null, unit: null, counterparty: null, paid_by: null, ...e });
+
+test("an answer is sent as a thread with the original message, not joined to it", async ({ page }) => {
+  const bodies: string[] = [];
   await page.route("**/api/voice", async (route) => {
-    calls++;
+    const body = route.request().postData() ?? "";
+    if (body.includes('name="confirm"')) return route.continue();
+    bodies.push(body);
     const json =
-      calls === 1
-        ? { transcript: "aloo liya", entries: [], needs_clarification: true, question: "Aloo kitne ka tha?", saved: false }
-        : { transcript: "aloo liya. 300", entries: NORMAL_DAY.entries.slice(0, 1).map((e) => ({ quantity: null, unit: null, counterparty: null, paid_by: null, ...e })), needs_clarification: false, question: null, saved: false };
+      bodies.length === 1
+        ? { transcript: "aloo liya", thread: { message: "aloo liya", clarifications: [] }, entries: [], needs_clarification: true, question: "Aloo kitne ka tha?", saved: false }
+        : {
+            transcript: "aloo liya\nSawaal: Aloo kitne ka tha?\nJawab: 300",
+            thread: { message: "aloo liya", clarifications: [{ question: "Aloo kitne ka tha?", answer: "300" }] },
+            entries: [stub({ type: "stock_purchase", item: "aloo", amount: 300 })],
+            needs_clarification: false,
+            question: null,
+            saved: false,
+          };
     await route.fulfill({ json });
   });
   await page.goto("/");
@@ -245,11 +260,75 @@ test("a clarification answer is sent with the original message", async ({ page }
   await input.press("Enter");
   await expect(page.getByText("Aloo kitne ka tha?")).toBeVisible();
 
-  const second = page.waitForRequest("**/api/voice");
   await input.fill("300");
   await input.press("Enter");
-  expect((await second).postData()).toContain("aloo liya. 300");
   await expect(page.getByText("Maine yeh samjha:")).toBeVisible();
+  expect(field(bodies[1], "text")).toBe("300");
+  expect(JSON.parse(field(bodies[1], "thread") ?? "null")).toEqual({ message: "aloo liya", clarifications: [], question: "Aloo kitne ka tha?" });
+
+  // The whole thread is saved as the transcript.
+  const confirm = page.waitForRequest((r) => (r.postData() ?? "").includes('name="confirm"'));
+  await page.getByRole("button", { name: "Sahi hai", exact: true }).click();
+  expect(field((await confirm).postData() ?? "", "transcript")).toBe("aloo liya\r\nSawaal: Aloo kitne ka tha?\r\nJawab: 300");
+});
+
+test("an amount still missing after the one question must be filled before Sahi hai", async ({ page }, testInfo) => {
+  await stubStepA(page, {
+    entries: [
+      { type: "stock_purchase", item: "aloo", amount: 300 },
+      { type: "stock_purchase", item: "tel", amount: null },
+    ],
+  });
+  await page.goto("/");
+  const input = page.getByRole("textbox", { name: "Message" });
+  await input.fill("aloo 300, tel bhi liya");
+  await input.press("Enter");
+
+  const sahiHai = page.getByRole("button", { name: "Sahi hai", exact: true });
+  const tel = page.getByLabel(/Tel Rakam/);
+  await expect(tel).toHaveValue("");
+  await expect(sahiHai).toBeDisabled();
+  await expect(page.getByText("Khaali jagah bhariye, phir Sahi hai dabaiye.")).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("empty-amount.png") });
+
+  await tel.fill("120");
+  await expect(sahiHai).toBeEnabled();
+  const confirm = page.waitForRequest((r) => (r.postData() ?? "").includes('name="confirm"'));
+  await sahiHai.click();
+  const entries = JSON.parse(field((await confirm).postData() ?? "", "entries") ?? "[]");
+  expect(entries.map((e: { amount: number }) => e.amount)).toEqual([300, 120]);
+  await expect(page.getByText("✓ Khata mein likh diya")).toBeVisible();
+});
+
+test("a day with only costs is noted, with no nuksaan anywhere", async ({ page }, testInfo) => {
+  await recordSpeech(page);
+  await stubStepA(page, {
+    entries: [
+      { type: "running_cost", item: "auto", amount: 400 },
+      { type: "stock_purchase", item: "aloo", amount: 200 },
+      { type: "stock_purchase", item: "tel", amount: 300 },
+    ],
+  });
+  await page.goto("/");
+  const input = page.getByRole("textbox", { name: "Message" });
+  await input.fill("auto 400, aloo 200, tel 300");
+  await input.press("Enter");
+  await page.getByRole("button", { name: "Sahi hai", exact: true }).click();
+
+  await expect(page.getByText("Kharcha ₹900 likh liya. Bikri baad mein bhej dijiye.")).toBeVisible();
+  await expect(page.getByText("Costs ₹900 noted. Send today's sales later.")).toBeVisible();
+  await page.locator("[aria-live] button[aria-label='Sunao']").click();
+  const spoken = await page.evaluate(() => (window as unknown as { __spoken: { text: string }[] }).__spoken);
+  expect(spoken[0].text).toBe("खर्चा 900 रुपये लिख लिया। बिक्री बाद में भेज दीजिए।");
+
+  const ledger = await openLedger(page);
+  await expect(ledger.getByRole("heading", { name: "Aaj ka kharcha" })).toBeVisible();
+  await expect(ledger.getByText("Bikri abhi baaki hai")).toBeVisible();
+  await expect(ledger.getByText(/nuksaan/i)).toHaveCount(0);
+  // Today's chart bar waits for a sale too: no red −₹900.
+  await expect(ledger.getByText("−₹900")).toHaveCount(0);
+  await expect(page.getByText(/nuksaan/i)).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("costs-only.png") });
 });
 
 test("a day with nothing to record gets a friendly reply and no card", async ({ page }) => {
@@ -317,7 +396,8 @@ test("eval page refuses a wrong password and shows the score", async ({ page }, 
   });
   await page.getByLabel("Password").fill("e2e-password");
   await page.getByRole("button", { name: "Run" }).click();
-  await expect(page.getByText(/19\/20 passed/)).toBeVisible();
+  await expect(page.getByText(/23\/24 passed/)).toBeVisible();
+  await expect(page.getByRole("row", { name: /bikri 2000/ })).toContainText("Q: Bikri 2000 hi thi? A: nahi, 2900");
   await expect(page.getByText(/in \d+\.\ds/)).toBeVisible();
   await expect(page.getByRole("row", { name: /total kharcha 200/ })).toContainText("extra: stock_purchase 200");
   await expectNoSidewaysScroll(page);

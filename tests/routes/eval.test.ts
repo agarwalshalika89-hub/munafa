@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const extractEntries = vi.fn();
 vi.mock("@/lib/extract", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/extract")>()),
-  extractEntries: (text: string) => extractEntries(text),
+  extractEntries: (thread: unknown) => extractEntries(thread),
 }));
 // The eval must never touch the database.
 vi.mock("@/lib/supabase-admin", () => ({
@@ -50,8 +50,22 @@ describe("POST /api/eval", () => {
       question: null,
     });
     const body = await (await call({ password: "secret", caseId: 1 })).json();
-    expect(extractEntries).toHaveBeenCalledWith("aloo 300, tel 120, bikri 1350");
+    expect(extractEntries).toHaveBeenCalledWith({ message: "aloo 300, tel 120, bikri 1350", clarifications: [] });
     expect(body).toMatchObject({ id: 1, pass: true, differences: [] });
+  });
+
+  it("runs a thread case with its questions and answers", async () => {
+    extractEntries.mockResolvedValue({
+      entries: [{ type: "sale", item: null, quantity: null, unit: null, amount: 2900, counterparty: null, paid_by: null }],
+      needs_clarification: false,
+      question: null,
+    });
+    const body = await (await call({ password: "secret", caseId: 24 })).json();
+    expect(extractEntries).toHaveBeenCalledWith({
+      message: "bikri 2000",
+      clarifications: [{ question: "Bikri 2000 hi thi?", answer: "nahi, 2900" }],
+    });
+    expect(body).toMatchObject({ id: 24, pass: true });
   });
 
   it("reports what differed", async () => {

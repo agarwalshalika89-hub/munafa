@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { MAX_AUDIO_SECONDS, NOT_HEARD } from "@/lib/audio";
-import type { ExtractedEntry, MessageSource } from "@/lib/ledger";
+import { UDHAAR_TYPES, type ExtractedEntry, type MessageSource } from "@/lib/ledger";
+import type { Thread } from "@/lib/thread";
 import type { Summary } from "@/lib/save";
 import { speakHindi, speechSupported, summaryToHindiSpeech } from "@/lib/speech-hi";
 import { T, entryLabel, noopSubscribe, rs, udhaarNote } from "./ledger-view";
@@ -68,8 +69,10 @@ type Message =
 type NewMessage = Message extends infer M ? (M extends Message ? Omit<M, "id"> : never) : never;
 
 type StepAResponse = {
+  /** The whole thread as text; saved with the entries in Step B. */
   transcript: string;
-  /** Voice notes only: the words heard, without any earlier message. */
+  thread?: Thread;
+  /** Voice notes only: the words heard. */
   heard?: string;
   entries: ExtractedEntry[];
   needs_clarification: boolean;
@@ -96,9 +99,10 @@ export function DemoChat({
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [resetting, setResetting] = useState(false);
-  // The message so far when Claude asked a question; the answer is sent with it.
+  // When Munafa asked a question: the thread so far and the question. The
+  // answer is sent with them, never glued onto the message text.
   // voice: some of it was spoken, so the entries are saved as voice.
-  const [pending, setPending] = useState<{ text: string; voice: boolean } | null>(null);
+  const [pending, setPending] = useState<{ thread: Thread; question: string; voice: boolean } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   // Voice note recordings live in the browser only, as object URLs; freed on reset and unmount.
   const audioUrls = useRef<string[]>([]);
@@ -135,12 +139,20 @@ export function DemoChat({
     return res.json();
   }
 
-  /** After Step A: ask Claude's question, say there's nothing to save, or show the read-back card. */
-  function showStepA(data: StepAResponse, full: string, voice: boolean) {
-    const transcript = data.transcript || full;
+  /** The fields that make a message an answer to the pending question. */
+  const threadFields = (): Record<string, string> =>
+    pending
+      ? { thread: JSON.stringify({ message: pending.thread.message, clarifications: pending.thread.clarifications, question: pending.question }) }
+      : {};
+
+  /** After Step A: ask the question, say there's nothing to save, or show the read-back card. */
+  function showStepA(data: StepAResponse, said: string, spoken: boolean) {
+    const voice = spoken || (pending?.voice ?? false);
+    const transcript = data.transcript || said;
     if (data.needs_clarification) {
-      setPending({ text: transcript, voice });
-      add({ kind: "received", text: data.question || "Aaj kya becha ya khareeda?" });
+      const question = data.question || "Aaj kya becha ya khareeda?";
+      setPending({ thread: data.thread ?? { message: said, clarifications: [] }, question, voice });
+      add({ kind: "received", text: question });
     } else if (data.entries.length === 0) {
       // The vendor said nothing happened today: nothing to confirm or save.
       setPending(null);
@@ -154,8 +166,7 @@ export function DemoChat({
   async function send(raw: string) {
     const text = raw.trim();
     if (!text || locked) return;
-    const full = pending ? `${pending.text}. ${text}` : text;
-    if (full.length > MAX_TEXT_LENGTH) {
+    if (text.length > MAX_TEXT_LENGTH) {
       setInput(text);
       add({ kind: "received", text: TOO_LONG });
       return;
@@ -165,8 +176,8 @@ export function DemoChat({
     setInput("");
     setBusy(true);
     try {
-      const data = (await post({ text: full })) as StepAResponse;
-      showStepA(data, full, pending?.voice ?? false);
+      const data = (await post({ text, ...threadFields() })) as StepAResponse;
+      showStepA(data, text, false);
     } catch {
       setInput(text);
       add({ kind: "received", text: FAILED });
@@ -183,12 +194,11 @@ export function DemoChat({
     setBusy(true);
     try {
       const ext = audio.type.includes("mp4") ? "m4a" : audio.type.includes("ogg") ? "ogg" : "webm";
-      const fields: Record<string, string | Blob> = { audio: new File([audio], `voice-note.${ext}`, { type: audio.type }) };
-      if (pending) fields.previous_text = pending.text;
+      const fields = { audio: new File([audio], `voice-note.${ext}`, { type: audio.type }), ...threadFields() };
       const data = (await post(fields)) as StepAResponse;
       const heard = data.heard ?? data.transcript;
       setMessages((ms) => ms.map((m) => (m.id === id && m.kind === "voice" ? { ...m, heard } : m)));
-      showStepA(data, data.transcript, true);
+      showStepA(data, heard, true);
     } catch (error) {
       const code = error instanceof ApiError ? error.code : null;
       add({ kind: "received", text: (code && VOICE_ERROR[code]) || FAILED });
@@ -518,18 +528,26 @@ function ReadBack({
   onConfirm: (entries: ExtractedEntry[]) => Promise<boolean>;
 }) {
   const [editing, setEditing] = useState(false);
-  const [amounts, setAmounts] = useState(() => entries.map((e) => String(e.amount ?? "")));
+  const [amounts, setAmounts] = useState(() => entries.map((e) => (e.amount === null ? "" : String(e.amount))));
+  const [names, setNames] = useState(() => entries.map((e) => e.counterparty ?? ""));
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
+  // Still missing after the one question: the vendor fills these in on the card.
+  const askAmount = entries.map((e) => e.amount === null);
+  const askName = entries.map((e) => UDHAAR_TYPES.includes(e.type) && !e.counterparty);
+  const values = amounts.map((a) => (a.trim() === "" ? NaN : Number(a)));
+  const complete = values.every((n) => Number.isFinite(n) && n >= 0) && names.every((n, i) => !askName[i] || n.trim() !== "");
+
   async function confirm() {
-    const values = amounts.map((a) => (a.trim() === "" ? NaN : Number(a)));
-    if (values.some((n) => !Number.isFinite(n) || n < 0)) {
+    if (!complete) {
       setError(t.badAmount);
       return;
     }
     setError(null);
-    const ok = await onConfirm(entries.map((e, i) => ({ ...e, amount: values[i] })));
+    const ok = await onConfirm(
+      entries.map((e, i) => ({ ...e, amount: values[i], counterparty: askName[i] ? names[i].trim() : e.counterparty })),
+    );
     if (ok) {
       setSaved(true);
       setEditing(false);
@@ -544,35 +562,62 @@ function ReadBack({
       <ul className="mt-1 min-w-60 divide-y divide-neutral-100">
         {entries.map((e, i) => {
           const note = entryNote(e);
+          const label = entryLabel(e, t);
           return (
-            <li key={i} className="flex min-h-11 items-center justify-between gap-3 py-1">
-              <span className="min-w-0">
-                <span className="block truncate text-base font-medium">{entryLabel(e, t)}</span>
-                {note && <span className="block truncate text-xs text-neutral-500">{note}</span>}
-              </span>
-              {editing && !saved ? (
-                <label className="flex shrink-0 items-center gap-1 text-base font-bold">
-                  ₹
+            <li key={i} className="py-1">
+              <div className="flex min-h-11 items-center justify-between gap-3">
+                <span className="min-w-0">
+                  <span className="block truncate text-base font-medium">{label}</span>
+                  {note && <span className="block truncate text-xs text-neutral-500">{note}</span>}
+                </span>
+                {(editing || askAmount[i]) && !saved ? (
+                  <label className="flex shrink-0 items-center gap-1 text-base font-bold">
+                    ₹
+                    <input
+                      value={amounts[i]}
+                      onChange={(ev) => setAmounts((as) => as.map((a, j) => (j === i ? ev.target.value : a)))}
+                      type="number"
+                      inputMode="decimal"
+                      min={0}
+                      step="any"
+                      required={askAmount[i]}
+                      placeholder={askAmount[i] ? "?" : undefined}
+                      disabled={locked}
+                      aria-label={`${label} ${t.amount}`}
+                      className={`h-10 w-24 rounded-md border px-2 text-right text-base font-bold ${
+                        askAmount[i] && amounts[i].trim() === "" ? "border-amber-500 bg-amber-50" : "border-neutral-300"
+                      }`}
+                    />
+                  </label>
+                ) : (
+                  <span className={`shrink-0 text-base font-bold ${AMOUNT_COLOR[e.type] ?? "text-sky-700"}`}>
+                    {rs(Number(amounts[i]) || 0)}
+                  </span>
+                )}
+              </div>
+              {askName[i] && !saved && (
+                <label className="mb-1 flex items-center gap-2 text-sm text-neutral-600">
+                  Kiska?
                   <input
-                    value={amounts[i]}
-                    onChange={(ev) => setAmounts((as) => as.map((a, j) => (j === i ? ev.target.value : a)))}
-                    type="number"
-                    inputMode="decimal"
-                    min={0}
-                    step="any"
-                    aria-label={`${entryLabel(e, t)} ${t.amount}`}
-                    className="h-10 w-24 rounded-md border border-neutral-300 px-2 text-right text-base font-bold"
+                    value={names[i]}
+                    onChange={(ev) => setNames((ns) => ns.map((n, j) => (j === i ? ev.target.value : n)))}
+                    maxLength={100}
+                    required
+                    disabled={locked}
+                    aria-label={`${label} naam`}
+                    className={`h-10 min-w-0 flex-1 rounded-md border px-2 text-base ${
+                      names[i].trim() === "" ? "border-amber-500 bg-amber-50" : "border-neutral-300"
+                    }`}
                   />
                 </label>
-              ) : (
-                <span className={`shrink-0 text-base font-bold ${AMOUNT_COLOR[e.type] ?? "text-sky-700"}`}>
-                  {rs(Number(amounts[i]) || 0)}
-                </span>
               )}
             </li>
           );
         })}
       </ul>
+      {!complete && !saved && !error && (
+        <p className="mt-1 text-sm text-amber-700">Khaali jagah bhariye, phir Sahi hai dabaiye.</p>
+      )}
       {error && (
         <p className="mt-1 text-sm font-semibold text-red-600" role="alert">
           {error}
@@ -593,7 +638,7 @@ function ReadBack({
           <button
             type="button"
             onClick={() => void confirm()}
-            disabled={locked}
+            disabled={locked || !complete}
             className="h-11 rounded-full bg-[#008069] text-base font-semibold text-white disabled:opacity-40"
           >
             Sahi hai

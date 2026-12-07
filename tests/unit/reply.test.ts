@@ -46,6 +46,29 @@ describe("buildReplies", () => {
   });
 });
 
+describe("before today's first sale", () => {
+  const costsOnly = summary({ sales: 0, costs: 900, profit: -900, vs_yesterday: { yesterday_profit: 760, change: -1660 } });
+
+  it("notes the costs and asks for sales later, never saying nuksaan", () => {
+    expect(buildReplies(costsOnly)).toEqual({
+      reply_hi: "Kharcha ₹900 likh liya. Bikri baad mein bhej dijiye.",
+      reply_en: "Costs ₹900 noted. Send today's sales later.",
+    });
+    expect(summaryToHindiSpeech(costsOnly)).toBe("खर्चा 900 रुपये लिख लिया। बिक्री बाद में भेज दीजिए।");
+    expect(summaryToHindiSpeech(costsOnly)).not.toContain("नुकसान");
+  });
+
+  it("with only udhaar so far, just says it's noted", () => {
+    const udhaarOnly = summary({ sales: 0, costs: 0, profit: 0, biggest_cost: null, vs_yesterday: null });
+    expect(buildReplies(udhaarOnly).reply_hi).toBe("Likh liya. Bikri baad mein bhej dijiye.");
+    expect(summaryToHindiSpeech(udhaarOnly)).toBe("लिख लिया। बिक्री बाद में भेज दीजिए।");
+  });
+
+  it("says nuksaan once there is a sale", () => {
+    expect(buildReplies(summary({ sales: 100, costs: 900, profit: -800 })).reply_hi).toContain("nuksaan ₹800");
+  });
+});
+
 describe("summaryToHindiSpeech", () => {
   it("speaks the same sentences in Devanagari", () => {
     expect(summaryToHindiSpeech(summary())).toBe(
@@ -68,8 +91,12 @@ describe("summaryToHindiSpeech", () => {
 
 describe("todayProfitSpeech", () => {
   it("speaks today's profit, loss or no entry", () => {
-    expect(todayProfitSpeech(900)).toBe("आज का मुनाफ़ा 900 रुपये");
-    expect(todayProfitSpeech(-50)).toBe("आज का नुकसान 50 रुपये");
+    expect(todayProfitSpeech({ sales: 1400, costs: 500, profit: 900 })).toBe("आज का मुनाफ़ा 900 रुपये");
+    expect(todayProfitSpeech({ sales: 450, costs: 500, profit: -50 })).toBe("आज का नुकसान 50 रुपये");
     expect(todayProfitSpeech(null)).toBe("आज अभी कोई एंट्री नहीं");
+  });
+
+  it("speaks today's costs, never a loss, before the first sale", () => {
+    expect(todayProfitSpeech({ sales: 0, costs: 900, profit: -900 })).toBe("आज का खर्चा 900 रुपये। बिक्री अभी बाकी है");
   });
 });

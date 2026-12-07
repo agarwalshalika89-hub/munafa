@@ -12,6 +12,8 @@ export const T = {
   hi: {
     todayProfit: "Aaj ka munafa",
     todayLoss: "Aaj ka nuksaan",
+    todayCosts: "Aaj ka kharcha",
+    salesPending: "Bikri abhi baaki hai",
     sales: "Bikri",
     costs: "kharcha",
     noEntryToday: "Aaj abhi koi entry nahi",
@@ -56,6 +58,8 @@ export const T = {
   en: {
     todayProfit: "Today's profit",
     todayLoss: "Today's loss",
+    todayCosts: "Today's costs",
+    salesPending: "Sales not in yet",
     sales: "Sales",
     costs: "costs",
     noEntryToday: "No entries yet today",
@@ -289,13 +293,15 @@ function TodayCard({ data, t }: { data: LedgerData; t: Strings }) {
   const canSpeak = useSyncExternalStore(noopSubscribe, speechSupported, () => false);
 
   // Always Hindi, in Devanagari so a hi-IN voice pronounces it well.
-  const speak = () => speakHindi(todayProfitSpeech(today ? today.profit : null));
+  const speak = () => speakHindi(todayProfitSpeech(today));
+  // Before today's first sale, costs alone are a partial day, not a loss.
+  const noSaleYet = today !== null && today.sales <= 0;
 
   return (
     <Card className="mt-3">
       <div className="flex items-start justify-between gap-2">
         <h1 className="text-lg font-semibold text-neutral-600">
-          {today && today.profit < 0 ? t.todayLoss : t.todayProfit}
+          {noSaleYet ? t.todayCosts : today && today.profit < 0 ? t.todayLoss : t.todayProfit}
         </h1>
         {canSpeak && (
           <button
@@ -308,7 +314,12 @@ function TodayCard({ data, t }: { data: LedgerData; t: Strings }) {
           </button>
         )}
       </div>
-      {today ? (
+      {today && noSaleYet ? (
+        <>
+          <p className="text-6xl font-extrabold leading-none tracking-tight text-neutral-800">{rs(today.costs)}</p>
+          <p className="mt-2 text-base text-neutral-600">{t.salesPending}</p>
+        </>
+      ) : today ? (
         <>
           <p
             className={`text-6xl font-extrabold leading-none tracking-tight ${

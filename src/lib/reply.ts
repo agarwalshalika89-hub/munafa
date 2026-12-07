@@ -7,8 +7,24 @@ const rs = (n: number) => `₹${RUPEE.format(Math.abs(n))}`;
 
 const capitalise = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** Fixed templates. Every number comes from the database, never from Claude. */
+/**
+ * Fixed templates. Every number comes from the database, never from Claude.
+ * Until today has a sale, costs alone are a normal partial day, not a loss:
+ * the reply says the costs are noted and never says "nuksaan".
+ */
 export function buildReplies(s: Summary): { reply_hi: string; reply_en: string } {
+  if (s.sales <= 0) {
+    return s.costs > 0
+      ? {
+          reply_hi: `Kharcha ${rs(s.costs)} likh liya. Bikri baad mein bhej dijiye.`,
+          reply_en: `Costs ${rs(s.costs)} noted. Send today's sales later.`,
+        }
+      : {
+          reply_hi: "Likh liya. Bikri baad mein bhej dijiye.",
+          reply_en: "Noted. Send today's sales later.",
+        };
+  }
+
   const hi: string[] = [];
   const en: string[] = [];
 

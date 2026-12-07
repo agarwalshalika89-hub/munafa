@@ -10,7 +10,7 @@ vi.mock("@/lib/supabase-admin", () => ({ supabaseAdmin: () => db.client }));
 const extractEntries = vi.fn();
 vi.mock("@/lib/extract", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/extract")>()),
-  extractEntries: (text: string) => extractEntries(text),
+  extractEntries: (thread: unknown) => extractEntries(thread),
 }));
 
 const { POST } = await import("@/app/api/voice/route");
@@ -21,6 +21,8 @@ const { SARVAM_STT_URL } = await import("@/lib/stt");
 const { NOT_HEARD } = await import("@/lib/audio");
 
 const DEMO = "00000000-0000-0000-0000-000000000001";
+/** What extractEntries gets for a new message with no questions asked. */
+const single = (message: string) => ({ message, clarifications: [] });
 
 function req(fields: Record<string, string | Blob>, init: RequestInit = {}) {
   const form = new FormData();
@@ -76,12 +78,13 @@ describe("POST /api/voice, Step A", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       transcript: "aloo 300, bikri 1350",
+      thread: single("aloo 300, bikri 1350"),
       entries: [entry()],
       needs_clarification: false,
       question: null,
       saved: false,
     });
-    expect(extractEntries).toHaveBeenCalledWith("aloo 300, bikri 1350");
+    expect(extractEntries).toHaveBeenCalledWith(single("aloo 300, bikri 1350"));
     expect(db.tables.entries).toHaveLength(0);
     expect(db.tables.voice_notes).toHaveLength(0);
   });
@@ -124,6 +127,52 @@ describe("POST /api/voice, Step A", () => {
   });
 });
 
+describe("POST /api/voice, Step A answering a question (thread)", () => {
+  const context = (over: Record<string, unknown> = {}) =>
+    JSON.stringify({ message: "aloo 300, tel 100", clarifications: [], question: "Bikri kitni hui?", ...over });
+
+  it("sends the original message and the question and answer, not one joined text", async () => {
+    extractEntries.mockResolvedValue({ entries: [entry(), entry({ item: "tel", amount: 100 }), entry({ type: "sale", item: null, amount: 1500 })], needs_clarification: false, question: null });
+    const res = await POST(stepA({ text: "1500", thread: context() }));
+    expect(res.status).toBe(200);
+    const thread = { message: "aloo 300, tel 100", clarifications: [{ question: "Bikri kitni hui?", answer: "1500" }] };
+    expect(extractEntries).toHaveBeenCalledWith(thread);
+    const body = await res.json();
+    expect(body.thread).toEqual(thread);
+    expect(body.transcript).toBe("aloo 300, tel 100\nSawaal: Bikri kitni hui?\nJawab: 1500");
+    expect(body.entries).toHaveLength(3);
+  });
+
+  it("keeps earlier questions and answers in order", async () => {
+    extractEntries.mockResolvedValue({ entries: [entry()], needs_clarification: false, question: null });
+    await POST(stepA({ text: "nahi, 2900", thread: context({ message: "bikri 2000", clarifications: [{ question: "a?", answer: "b" }], question: "Bikri 2000 hi thi?" }) }));
+    expect(extractEntries).toHaveBeenCalledWith({
+      message: "bikri 2000",
+      clarifications: [{ question: "a?", answer: "b" }, { question: "Bikri 2000 hi thi?", answer: "nahi, 2900" }],
+    });
+  });
+
+  it.each([
+    ["thread that isn't JSON", "{oops"],
+    ["thread with no question", JSON.stringify({ message: "aloo 300", clarifications: [] })],
+    ["thread with an empty message", JSON.stringify({ message: "", clarifications: [], question: "q?" })],
+    ["thread with extra fields", JSON.stringify({ message: "aloo 300", clarifications: [], question: "q?", entries: [] })],
+    ["thread with a question over 200 characters", JSON.stringify({ message: "aloo 300", clarifications: [], question: "q".repeat(201) })],
+  ])("rejects a %s", async (_, thread) => {
+    const res = await POST(stepA({ text: "1500", thread }));
+    expect(res.status).toBe(400);
+    expect(extractEntries).not.toHaveBeenCalled();
+  });
+
+  it("logs only how many questions were asked, never the text", async () => {
+    extractEntries.mockResolvedValue({ entries: [entry()], needs_clarification: false, question: null });
+    await POST(stepA({ text: "1500", thread: context() }));
+    expect(logs[0]).not.toContain("aloo");
+    expect(logs[0]).not.toContain("Bikri");
+    expect(JSON.parse(logs[0])).toMatchObject({ event: "ok", clarifications: 1 });
+  });
+});
+
 describe("POST /api/voice, Step A with a voice note", () => {
   it.each([
     ["WebM from Chrome and Android", webmNote(), "audio/webm"],
@@ -137,6 +186,7 @@ describe("POST /api/voice, Step A with a voice note", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       transcript: HEARD,
+      thread: single(HEARD),
       heard: HEARD,
       entries: [entry({ amount: 280 })],
       needs_clarification: false,
@@ -154,7 +204,7 @@ describe("POST /api/voice, Step A with a voice note", () => {
     expect((sent.form.get("file") as Blob).type).toBe(sentType);
     expect((sent.form.get("file") as Blob).size).toBe(audio.size);
 
-    expect(extractEntries).toHaveBeenCalledWith(HEARD);
+    expect(extractEntries).toHaveBeenCalledWith(single(HEARD));
     // Nothing is saved, and the audio is never stored anywhere.
     expect(db.tables.voice_notes).toHaveLength(0);
     expect(db.tables.entries).toHaveLength(0);
@@ -169,12 +219,18 @@ describe("POST /api/voice, Step A with a voice note", () => {
     expect(JSON.parse(logs[0])).toMatchObject({ event: "ok", input: "audio", audio_format: "webm", transcript_length: HEARD.length });
   });
 
-  it("reads a spoken answer together with the earlier message", async () => {
+  it("adds a spoken answer to the thread as the newest answer", async () => {
     sarvamSays("Gupta ji ko");
     extractEntries.mockResolvedValue({ entries: [], needs_clarification: false, question: null });
-    const body = await (await POST(voice(webmNote(), { previous_text: "150 ka udhaar diya" }))).json();
-    expect(extractEntries).toHaveBeenCalledWith("150 ka udhaar diya. Gupta ji ko");
-    expect(body).toMatchObject({ transcript: "150 ka udhaar diya. Gupta ji ko", heard: "Gupta ji ko" });
+    const thread = JSON.stringify({ message: "150 ka udhaar diya", clarifications: [], question: "Kisko udhaar diya?" });
+    const body = await (await POST(voice(webmNote(), { thread }))).json();
+    const expected = { message: "150 ka udhaar diya", clarifications: [{ question: "Kisko udhaar diya?", answer: "Gupta ji ko" }] };
+    expect(extractEntries).toHaveBeenCalledWith(expected);
+    expect(body).toMatchObject({
+      transcript: "150 ka udhaar diya\nSawaal: Kisko udhaar diya?\nJawab: Gupta ji ko",
+      thread: expected,
+      heard: "Gupta ji ko",
+    });
   });
 
   it.each(["saaras:v4", "saarika:v2.5"])("uses SARVAM_STT_MODEL (%s), and sends a mode only to saaras:v3", async (model) => {
@@ -375,6 +431,19 @@ describe("POST /api/voice, Step B", () => {
   it("saves typed entries as source = typed", async () => {
     await POST(stepB([entry()], { source: "typed" }));
     expect(db.tables.entries[0].source).toBe("typed");
+  });
+
+  it("accepts a whole thread as the transcript, up to 3,000 characters", async () => {
+    const long = "aloo 300\nSawaal: Bikri kitni hui?\nJawab: " + "1".repeat(3000 - 41);
+    expect(long).toHaveLength(3000);
+    const ok = await POST(stepB([entry()], { transcript: long }));
+    expect(await ok.clone().json()).toMatchObject({ saved: true });
+    expect(ok.status).toBe(200);
+    // Saved with \n line breaks, though multipart sends them as \r\n.
+    expect(db.tables.voice_notes[0].transcript).toBe(long);
+    const res = await POST(stepB([entry()], { transcript: long + "1" }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("transcript is too long (max 3,000 characters)");
   });
 
   it("rejects any other source", async () => {
