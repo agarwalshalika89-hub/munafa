@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { getLedger, isAllowedVendor } from "@/lib/ledger-view";
-import { LedgerView } from "./ledger-view";
+import { LedgerView } from "@/components/ledger-view";
 
 export const metadata: Metadata = { title: "Munafa · Khata" };
 

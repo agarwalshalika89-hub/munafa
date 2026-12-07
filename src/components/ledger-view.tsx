@@ -4,10 +4,11 @@ import { useRouter } from "next/navigation";
 import { useState, useSyncExternalStore, useTransition } from "react";
 import type { EntryType } from "@/lib/ledger";
 import type { LedgerData, LedgerEntry } from "@/lib/ledger-view";
+import { speakHindi, speechSupported, todayProfitSpeech } from "@/lib/speech-hi";
 
 type Lang = "hi" | "en";
 
-const T = {
+export const T = {
   hi: {
     todayProfit: "Aaj ka munafa",
     todayLoss: "Aaj ka nuksaan",
@@ -98,17 +99,15 @@ const T = {
   },
 } as const;
 
-type Strings = (typeof T)[Lang];
+export type Strings = (typeof T)[Lang];
 
 // ---------- formatting ----------
 
 const RUPEE = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 });
-const COMPACT = new Intl.NumberFormat("en-IN", { notation: "compact", maximumFractionDigits: 1 });
 const DAY = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
 const DAY_NUM = new Intl.DateTimeFormat("en-IN", { day: "numeric", timeZone: "UTC" });
 
-const rs = (n: number) => `${n < 0 ? "−" : ""}₹${RUPEE.format(Math.abs(n))}`;
-const rsCompact = (n: number) => `${n < 0 ? "−" : ""}₹${COMPACT.format(Math.abs(n))}`;
+export const rs = (n: number) => `${n < 0 ? "−" : ""}₹${RUPEE.format(Math.abs(n))}`;
 const dateOf = (d: string) => new Date(`${d}T00:00:00Z`);
 const capitalise = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -116,7 +115,10 @@ const capitalise = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 type IconKind = "in" | "out" | "wastage" | "udhaar";
 
-function iconKind(type: EntryType): IconKind {
+/** The fields needed to label an entry; works for saved and not-yet-saved entries. */
+type LabelledEntry = Pick<LedgerEntry, "type" | "item" | "counterparty">;
+
+export function iconKind(type: EntryType): IconKind {
   if (type === "sale") return "in";
   if (type === "stock_purchase" || type === "running_cost") return "out";
   if (type === "wastage") return "wastage";
@@ -124,7 +126,7 @@ function iconKind(type: EntryType): IconKind {
 }
 
 /** The row label: the item, or a fallback by type when the item is empty. */
-function entryLabel(e: LedgerEntry, t: Strings): string {
+export function entryLabel(e: LabelledEntry, t: Strings): string {
   if (e.item) return capitalise(e.item);
   switch (e.type) {
     case "sale":
@@ -141,7 +143,7 @@ function entryLabel(e: LedgerEntry, t: Strings): string {
 }
 
 /** For udhaar rows, a few words on which way the money went. */
-function udhaarNote(e: LedgerEntry, t: Strings): string | null {
+export function udhaarNote(e: LabelledEntry, t: Strings): string | null {
   const dir = {
     udhaar_given: t.udhaarGiven,
     udhaar_collected: t.udhaarCollected,
@@ -161,7 +163,7 @@ const ICON_STYLE: Record<IconKind, string> = {
   udhaar: "bg-sky-100 text-sky-700",
 };
 
-function EntryIcon({ kind }: { kind: IconKind }) {
+export function EntryIcon({ kind }: { kind: IconKind }) {
   const paths: Record<IconKind, React.ReactNode> = {
     // arrow down into a tray: money in
     in: <path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14" />,
@@ -212,18 +214,33 @@ function writeLang(lang: Lang) {
   langListeners.forEach((l) => l());
 }
 
-const noopSubscribe = () => () => {};
-const speechSupported = () => "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
+export const noopSubscribe = () => () => {};
 
 // ---------- page ----------
 
-export function LedgerView({ data }: { data: LedgerData }) {
-  const lang = useSyncExternalStore(subscribeLang, readLang, () => "hi" as Lang);
+/** The vendor's language choice (हिं/EN), remembered in the browser. */
+export function useLang(): Lang {
+  return useSyncExternalStore(subscribeLang, readLang, () => "hi" as Lang);
+}
+
+export function LedgerView({
+  data,
+  embedded = false,
+  highlightIds,
+}: {
+  data: LedgerData;
+  /** Render inside another page: a <div> instead of <main>. */
+  embedded?: boolean;
+  /** Entry ids to highlight, e.g. just-saved entries. */
+  highlightIds?: ReadonlySet<string>;
+}) {
+  const lang = useLang();
   const t = T[lang];
   const [editing, setEditing] = useState<LedgerEntry | null>(null);
+  const Root = embedded ? "div" : "main";
 
   return (
-    <main className="mx-auto w-full max-w-md flex-1 bg-neutral-50 px-4 pb-10 pt-3 text-neutral-900">
+    <Root className="mx-auto w-full max-w-md flex-1 bg-neutral-50 px-4 pb-10 pt-3 text-neutral-900">
       <header className="flex items-center justify-between gap-3">
         <p className="truncate text-lg font-semibold">{data.vendor.name}</p>
         <div className="flex shrink-0 rounded-full border border-neutral-300 bg-white p-1" role="group" aria-label="Language">
@@ -255,11 +272,11 @@ export function LedgerView({ data }: { data: LedgerData }) {
           </p>
         </section>
       )}
-      <EntryList data={data} t={t} onEdit={setEditing} />
+      <EntryList data={data} t={t} onEdit={setEditing} highlightIds={highlightIds} />
       <GoalCard data={data} t={t} />
 
       {editing && <EntryEditor key={editing.id} entry={editing} t={t} onClose={() => setEditing(null)} />}
-    </main>
+    </Root>
   );
 }
 
@@ -271,18 +288,8 @@ function TodayCard({ data, t }: { data: LedgerData; t: Strings }) {
   const today = data.todayTotals;
   const canSpeak = useSyncExternalStore(noopSubscribe, speechSupported, () => false);
 
-  function speak() {
-    // Always Hindi, in Devanagari so a hi-IN voice pronounces it well.
-    const text = today
-      ? `आज का ${today.profit < 0 ? "नुकसान" : "मुनाफ़ा"} ${RUPEE.format(Math.abs(today.profit))} रुपये`
-      : "आज अभी कोई एंट्री नहीं";
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = "hi-IN";
-    const voice = window.speechSynthesis.getVoices().find((v) => v.lang.toLowerCase().startsWith("hi"));
-    if (voice) u.voice = voice;
-    window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(u);
-  }
+  // Always Hindi, in Devanagari so a hi-IN voice pronounces it well.
+  const speak = () => speakHindi(todayProfitSpeech(today ? today.profit : null));
 
   return (
     <Card className="mt-3">
@@ -408,15 +415,19 @@ function WeekChart({ data, t }: { data: LedgerData; t: Strings }) {
   return (
     <Card>
       <h2 className="text-sm font-semibold text-neutral-500">{t.week}</h2>
-      <div className="mt-3 grid grid-cols-7 gap-1.5">
+      <div className="mt-3 grid grid-cols-7 gap-1">
         {data.chart.map((d) => {
           const h = d.profit === null ? 0 : (CHART_HEIGHT * Math.abs(d.profit)) / span;
           const negative = (d.profit ?? 0) < 0;
           const color = d.best ? "bg-green-600" : negative ? "bg-red-300" : "bg-green-200";
           return (
             <div key={d.date} className="flex flex-col items-center">
-              <span className={`h-4 text-[11px] leading-4 ${d.best ? "font-bold text-green-700" : "text-neutral-500"}`}>
-                {d.profit === null ? "—" : rsCompact(d.profit)}
+              <span
+                className={`h-4 whitespace-nowrap text-[10px] leading-4 tracking-tighter tabular-nums ${
+                  d.best ? "font-bold text-green-700" : "text-neutral-500"
+                }`}
+              >
+                {d.profit === null ? "—" : rs(d.profit)}
               </span>
               <div className="flex w-full flex-col" style={{ height: CHART_HEIGHT }}>
                 <div className="flex w-full items-end" style={{ height: posHeight }}>
@@ -450,7 +461,17 @@ function dayHeading(date: string, today: string, t: Strings): string {
   return DAY.format(dateOf(date));
 }
 
-function EntryList({ data, t, onEdit }: { data: LedgerData; t: Strings; onEdit: (e: LedgerEntry) => void }) {
+function EntryList({
+  data,
+  t,
+  onEdit,
+  highlightIds,
+}: {
+  data: LedgerData;
+  t: Strings;
+  onEdit: (e: LedgerEntry) => void;
+  highlightIds?: ReadonlySet<string>;
+}) {
   const groups: { date: string; entries: LedgerEntry[] }[] = [];
   for (const e of data.entries) {
     const last = groups[groups.length - 1];
@@ -470,7 +491,13 @@ function EntryList({ data, t, onEdit }: { data: LedgerData; t: Strings; onEdit: 
               const kind = iconKind(e.type);
               const note = udhaarNote(e, t);
               return (
-                <li key={e.id} className="border-b border-neutral-100 last:border-0">
+                <li
+                  key={e.id}
+                  data-entry-id={e.id}
+                  className={`border-b border-neutral-100 transition-colors duration-700 last:border-0 ${
+                    highlightIds?.has(e.id) ? "bg-green-100" : ""
+                  }`}
+                >
                   <button
                     type="button"
                     onClick={() => onEdit(e)}

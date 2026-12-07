@@ -1,6 +1,6 @@
 # munafa
 
-Munafa is a profit ledger for Indian street vendors. This first step is its "brain": one API endpoint that turns a vendor's message into ledger entries, plus a plain test page at `/test`.
+Munafa is a profit ledger for Indian street vendors. The home page (`/`) is a public "Try Munafa" demo chat; `/api/voice` is the "brain" that turns a vendor's message into ledger entries, and `/test` is a plain test page for it.
 
 Built with Next.js (App Router, TypeScript, Tailwind) and deployed on Vercel.
 
@@ -51,6 +51,8 @@ If an amount is missing, or an udhaar entry has no person's name, `needs_clarifi
 
 Claude's instructions live in `src/lib/extract-prompt.ts`; edit that file to change how messages are understood.
 
+Item names are always one short, lowercase Hinglish name, the same name for the same thing: `aloo` (aaloo, potato), `tel` (oil), `dhaniya-pudina` (coriander, mint, hara masala), `auto` (auto fare, rickshaw), `chaat` (sales of chaat). Anything else uses the simplest Hinglish word the vendor used. A sale with no item has `item: null`.
+
 ### Step B: confirm and save (`confirm` = `true`)
 
 Fields: `vendor_id`, `channel`, `transcript`, `entries` (a JSON string; it may be edited).
@@ -84,6 +86,23 @@ Errors return `{ "error": "..." }` with a status: 400 (bad input), 403 (channel 
 
 Open `/test` on a deployment: type a message, press **Send**, check or edit the entries, then press **Confirm** to save them for the demo vendor.
 
+## Home page: "Try Munafa" (`/`)
+
+A public page, no login, that lets anyone try Munafa as Raju, the demo vendor (`00000000-0000-0000-0000-000000000001`).
+
+- Wider than 900px: a WhatsApp-style chat on the left and Raju's ledger on the right. On phones the chat is full screen; "Raju ka khata dekho" opens the ledger as a full-screen sheet.
+- Send a message with one of three sample chips or the text box. The mic button is shown but off until voice notes are built (`MicButton` in `src/components/demo-chat.tsx`).
+- Each message goes to `/api/voice` Step A. If Claude asks a question, the answer is sent together with the original text. Otherwise a read-back card lists the entries: **Badlo** makes the amounts editable, **Sahi hai** saves them with Step B.
+- After saving, the chat shows `reply_hi` with `reply_en` below and a 🔊 button. The ledger refreshes and the new entries are highlighted for 2 seconds (on phones, when the ledger is opened).
+- 🔊 reads a Devanagari version built from the summary numbers (`src/lib/speech-hi.ts`), because Hindi voices read Devanagari much better than Romanised Hindi. The ledger's 🔊 uses the same helper.
+- "Demo reset karo" calls `POST /api/demo/reset` and refreshes the ledger.
+
+The chat and layout are in `src/components/demo-chat.tsx` and `src/components/demo-shell.tsx`; the ledger is the same `LedgerView` component (`src/components/ledger-view.tsx`) the ledger page uses.
+
+## `POST /api/demo/reset`
+
+Calls the Supabase function `reset_demo()` with the secret key (the browser can't call it directly). Returns `{ "reset": true }`, or `{ "error": "..." }` with 500. Requests a browser marks as coming from another website (`Sec-Fetch-Site`) get 403.
+
 ## Ledger page: `/ledger/<vendor_id>`
 
 A mobile-first page (works at 360px) that reads the ledger on the server. Until vendor access (link and PIN) is built, only the demo vendor `00000000-0000-0000-0000-000000000001` is allowed; any other id shows "Not found". "Today" is always today in India (`Asia/Kolkata`).
@@ -95,7 +114,7 @@ Top of the page:
 2. **Sabse bada kharcha**: the item with the highest `stock_purchase` + `running_cost` total over today and the 6 days before (items grouped ignoring case; entries with no item grouped as "Maal" or "Kharcha"), with its share of those costs.
 3. **Udhaar**: the total `owed_to_vendor` from `udhaar_balances`; tap to see names and amounts.
 
-Below: a 7-day profit bar chart (best day highlighted; days with no row show "—"), the latest tip from `tips` (hidden if there is none), entries from the last 30 days (at most 200) grouped by day, and a progress bar toward the vendor's goal using this month's total profit.
+Below: a 7-day profit bar chart (full amounts like "₹1,080"; best day highlighted; days with no row show "—"), the latest tip from `tips` (hidden if there is none), entries from the last 30 days (at most 200) grouped by day, and a progress bar toward the vendor's goal using this month's total profit.
 
 Labels are Hindi by default; the हिं/EN toggle is remembered in the browser.
 
