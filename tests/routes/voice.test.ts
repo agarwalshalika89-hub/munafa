@@ -1,3 +1,5 @@
+import { createServer, type IncomingMessage } from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { blob, mp4, oggOpus, wav, webm } from "../helpers/audio-fixtures";
 import { createFakeDb, type FakeDb } from "../helpers/fake-supabase-client";
@@ -32,6 +34,9 @@ const entry = (over: Record<string, unknown> = {}) => ({
 });
 const stepB = (entries: unknown, over: Record<string, string> = {}) =>
   req({ vendor_id: DEMO, channel: "web_demo", confirm: "true", transcript: "aloo 300, bikri 1350", entries: JSON.stringify(entries), ...over });
+
+/** Node's own fetch, before any test replaces it. */
+const realFetch = globalThis.fetch;
 
 /** Sarvam's speech-to-text, mocked at fetch. Nothing leaves the test. */
 const sarvam = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
@@ -172,13 +177,62 @@ describe("POST /api/voice, Step A with a voice note", () => {
     expect(body).toMatchObject({ transcript: "150 ka udhaar diya. Gupta ji ko", heard: "Gupta ji ko" });
   });
 
-  it("uses SARVAM_STT_MODEL, and sends a mode only to saaras models", async () => {
-    vi.stubEnv("SARVAM_STT_MODEL", "saarika:v2.5");
+  it.each(["saaras:v4", "saarika:v2.5"])("uses SARVAM_STT_MODEL (%s), and sends a mode only to saaras:v3", async (model) => {
+    vi.stubEnv("SARVAM_STT_MODEL", model);
     sarvamSays(HEARD);
     extractEntries.mockResolvedValue({ entries: [], needs_clarification: false, question: null });
     await POST(voice(webmNote()));
-    expect(sentToSarvam().form.get("model")).toBe("saarika:v2.5");
+    expect(sentToSarvam().form.get("model")).toBe(model);
     expect(sentToSarvam().form.has("mode")).toBe(false);
+  });
+
+  it("trims a key pasted with a line break or spaces", async () => {
+    vi.stubEnv("SARVAM_API_KEY", "  test-sarvam-key\n");
+    sarvamSays(HEARD);
+    extractEntries.mockResolvedValue({ entries: [], needs_clarification: false, question: null });
+    expect((await POST(voice(webmNote()))).status).toBe(200);
+    expect(sentToSarvam().headers.get("api-subscription-key")).toBe("test-sarvam-key");
+  });
+
+  it("refuses a key a header can't carry, without calling Sarvam or logging the key", async () => {
+    vi.stubEnv("SARVAM_API_KEY", "sk_secret\u2026value");
+    const res = await POST(voice(webmNote()));
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: NOT_HEARD, code: "not_heard" });
+    expect(sarvam).not.toHaveBeenCalled();
+    expect(logs.join("\n")).not.toContain("sk_secret");
+    expect(JSON.parse(logs[0]).reason).toMatch(/SARVAM_API_KEY has characters/);
+  });
+
+  it("logs why fetch threw: name, message and cause, without the key", async () => {
+    const cause = Object.assign(new Error("getaddrinfo ENOTFOUND api.sarvam.ai"), { code: "ENOTFOUND", syscall: "getaddrinfo", hostname: "api.sarvam.ai" });
+    sarvam.mockRejectedValue(new TypeError("fetch failed", { cause }));
+    const res = await POST(voice(webmNote()));
+    expect(res.status).toBe(502);
+    const line = JSON.parse(logs[0]);
+    expect(line).toMatchObject({
+      event: "stt_failed",
+      reason: "sarvam request failed",
+      error: {
+        name: "TypeError",
+        message: "fetch failed",
+        cause: { name: "Error", message: "getaddrinfo ENOTFOUND api.sarvam.ai", code: "ENOTFOUND", syscall: "getaddrinfo", hostname: "api.sarvam.ai" },
+      },
+    });
+    expect(logs[0]).not.toContain("test-sarvam-key");
+  });
+
+  it("logs Sarvam's own error code and message when it refuses", async () => {
+    sarvam.mockResolvedValue(
+      Response.json({ error: { message: "Invalid model: saaras:v9", code: "invalid_request_error", request_id: "req_9" } }, { status: 400 }),
+    );
+    const res = await POST(voice(webmNote()));
+    expect(res.status).toBe(502);
+    expect(JSON.parse(logs[0])).toMatchObject({
+      event: "stt_failed",
+      reason: "sarvam returned 400",
+      error: { status: 400, code: "invalid_request_error", message: "Invalid model: saaras:v9", request_id: "req_9" },
+    });
   });
 
   it("asks the vendor to repeat when Sarvam hears nothing", async () => {
@@ -201,6 +255,54 @@ describe("POST /api/voice, Step A with a voice note", () => {
     expect(res.status).toBe(502);
     expect(await res.json()).toEqual({ error: NOT_HEARD, code: "not_heard" });
     expect(extractEntries).not.toHaveBeenCalled();
+  });
+
+  it("sends a real multipart request that a server can read (real fetch, local fake Sarvam)", async () => {
+    let received: { method?: string; headers: IncomingMessage["headers"]; form: FormData } | null = null;
+    const server = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk as Buffer);
+      // Parse the body the way any multipart server would.
+      const form = await new Request("http://fake-sarvam/", {
+        method: "POST",
+        headers: { "content-type": String(req.headers["content-type"]) },
+        body: Buffer.concat(chunks),
+      }).formData();
+      received = { method: req.method, headers: req.headers, form };
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ request_id: "r1", transcript: HEARD, language_code: "hi-IN" }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const local = `http://127.0.0.1:${(server.address() as AddressInfo).port}/speech-to-text`;
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+      urls.push(String(url));
+      return realFetch(local, init); // same init as for Sarvam; only the host changes
+    });
+    extractEntries.mockResolvedValue({ entries: [entry()], needs_clarification: false, question: null });
+
+    try {
+      const note = webm(14.5);
+      const res = await POST(voice(blob(note, "audio/webm;codecs=opus")));
+      expect(logs.join("\n")).not.toContain("stt_failed");
+      expect(res.status).toBe(200);
+      expect((await res.json()).transcript).toBe(HEARD);
+
+      expect(urls).toEqual(["https://api.sarvam.ai/speech-to-text"]);
+      const got = received!;
+      expect(got.method).toBe("POST");
+      expect(got.headers["content-type"]).toMatch(/^multipart\/form-data; boundary=/);
+      expect(got.headers["api-subscription-key"]).toBe("test-sarvam-key");
+      const file = got.form.get("file") as File;
+      expect(file).toBeInstanceOf(File);
+      expect(file.name).toBe("voice-note.webm");
+      expect(file.type).toBe("audio/webm");
+      expect(new Uint8Array(await file.arrayBuffer())).toEqual(note);
+      expect(got.form.get("model")).toBe("saaras:v3");
+      expect(got.form.get("mode")).toBe("codemix");
+      expect(got.form.get("language_code")).toBe("unknown");
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 
   it("refuses a note over 2 MB without calling Sarvam", async () => {

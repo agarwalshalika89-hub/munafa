@@ -235,7 +235,7 @@ export async function POST(request: Request) {
       );
     }
     if (error instanceof SttError) {
-      log(error.empty ? "stt_empty" : "stt_failed", { ...meta, reason: error.message });
+      log(error.empty ? "stt_empty" : "stt_failed", { ...meta, reason: error.message, ...(error.details ? { error: error.details } : {}) });
       const code: ErrorCode = "not_heard";
       return NextResponse.json({ error: NOT_HEARD, code }, { status: error.empty ? 422 : 502 });
     }

@@ -17,7 +17,7 @@ Copy `.env.example` to `.env.local` for local development, or add the same names
 | `ANTHROPIC_MODEL` | Server only, optional | Defaults to `claude-haiku-5-5` |
 | `EVAL_PASSWORD` | Server only, optional | Password for `/eval`. Unset turns the eval off |
 | `SARVAM_API_KEY` | Server only | Sarvam AI speech-to-text for voice notes. Unset: every voice note gets the "dobara boliye" reply |
-| `SARVAM_STT_MODEL` | Server only, optional | Defaults to `saaras:v3` (sent with `mode=codemix`; other models get no `mode`) |
+| `SARVAM_STT_MODEL` | Server only, optional | Defaults to `saaras:v3` (sent with `mode=codemix`; other models, like `saaras:v4`, get no `mode`) |
 
 Files that use the secret keys import `server-only`, so the build fails if browser code ever imports them.
 
@@ -41,7 +41,8 @@ Fields: `vendor_id`, `channel`, and either `text` or `audio` (not both).
 
 1. The format is checked from the file's first bytes, not its name or type. Anything else gets 415 (`code: "audio_format"`). Nothing is converted.
 2. The length is read from the file where it says (Ogg granule, MP4 `mvhd`/`mehd`, WebM `Duration` or last block; `src/lib/audio.ts`). Over 30 seconds (plus 0.5 s for recorder lag) gets 400 (`code: "audio_too_long"`); over 2 MB gets 413 (`code: "audio_too_large"`). If the file doesn't say, Sarvam decides.
-3. The file is sent to Sarvam AI's speech-to-text (`POST https://api.sarvam.ai/speech-to-text`, header `api-subscription-key`) with `model` from `SARVAM_STT_MODEL`, `mode=codemix` and `language_code=unknown`, so Hindi, English and Hinglish come back as spoken, in Latin letters, like typed messages (`src/lib/stt.ts`).
+3. The file is sent to Sarvam AI's speech-to-text (`POST https://api.sarvam.ai/speech-to-text`, header `api-subscription-key`) as a multipart `file` with its name and type (fetch sets the `Content-Type` boundary), with `model` from `SARVAM_STT_MODEL` and `language_code=unknown`; `saaras:v3` also gets `mode=codemix`, so Hindi, English and Hinglish come back as spoken, in Latin letters, like typed messages (`src/lib/stt.ts`). The key is trimmed; a key with characters a header can't carry (spaces, quotes, "…") is refused before any request.
+   - When it fails, the log line (`event: "stt_failed"`) has `error` with the thrown error's `name`, `message` and `cause` (e.g. `ENOTFOUND`, `ECONNRESET`, a certificate error), or Sarvam's `status`, `code`, `message` and `request_id`. Never the audio, the transcript or the key.
 4. The transcript goes into the same extraction as typed text. The response is the same as for text, plus `heard` (the words heard).
 
 The audio is held in memory for the request only: never written to disk, storage or the database. `voice_notes.audio_url` stays empty.
@@ -109,7 +110,7 @@ None of the automated tests need real keys: Supabase, Claude and Sarvam are mock
 |---|---|
 | `npm run lint` | ESLint |
 | `npm run typecheck` | `next typegen`, then `tsc --noEmit` |
-| `npm test` | Vitest unit tests (`tests/unit/`: ledger sums, labels, reply and speech text, entry validation, India dates, clarification rules, eval comparison, audio format and length checks) and route tests (`tests/routes/`: `/api/voice`, `/api/entries/[id]`, `/api/demo/reset`, `/api/eval`, with Supabase replaced by an in-memory fake and Claude and Sarvam mocked; voice notes cover WebM/Ogg/MP4 success, empty transcript, Sarvam failures, too large, too long and wrong format, using the tiny files in `tests/helpers/audio-fixtures.ts`) |
+| `npm test` | Vitest unit tests (`tests/unit/`: ledger sums, labels, reply and speech text, entry validation, India dates, clarification rules, eval comparison, audio format and length checks) and route tests (`tests/routes/`: `/api/voice`, `/api/entries/[id]`, `/api/demo/reset`, `/api/eval`, with Supabase replaced by an in-memory fake and Claude and Sarvam mocked; voice notes cover WebM/Ogg/MP4 success, a real multipart request sent with Node's fetch to a local fake Sarvam, empty transcript, Sarvam failures and what gets logged, bad keys, too large, too long and wrong format, using the tiny files in `tests/helpers/audio-fixtures.ts`) |
 | `npm run test:e2e` | Playwright smoke tests (`tests/e2e/`) at 360px and 1280px. It builds the app and runs it against a fake Supabase server (`tests/e2e/fake-supabase.mjs`); Step A of `/api/voice` is stubbed in the browser. Covers the demo page, chip → read-back → Badlo → Sahi hai, voice note → "Maine suna" → Sahi hai (with a fake mic), a blocked mic, clarification, "nothing today", errors, demo reset, the ledger page, `/eval`, and no sideways scrolling. Screenshots go to `test-results/` (gitignored). |
 
 **CI:** `.github/workflows/ci.yml` runs lint, type check, `npm test` and the build on every pull request (and on pushes to `main`). It needs no secrets.
