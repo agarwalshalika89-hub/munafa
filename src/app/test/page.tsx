@@ -12,8 +12,10 @@ export default function TestPage() {
   const [transcript, setTranscript] = useState("");
   const [result, setResult] = useState<string>("");
   const [busy, setBusy] = useState(false);
+  const [audio, setAudio] = useState<File | null>(null);
+  const [source, setSource] = useState<"typed" | "voice">("typed");
 
-  async function post(fields: Record<string, string>) {
+  async function post(fields: Record<string, string | Blob>) {
     const form = new FormData();
     form.set("vendor_id", DEMO_VENDOR_ID);
     form.set("channel", "web_demo");
@@ -33,16 +35,17 @@ export default function TestPage() {
     }
   }
 
-  async function send() {
-    const data = await post({ text });
+  async function send(fields: Record<string, string | Blob>, as: "typed" | "voice") {
+    const data = await post(fields);
     if (data?.entries) {
-      setTranscript(data.transcript ?? text);
+      setTranscript(data.transcript ?? "");
       setEntriesJson(JSON.stringify(data.entries, null, 2));
+      setSource(as);
     }
   }
 
   async function confirm() {
-    await post({ confirm: "true", transcript, entries: entriesJson });
+    await post({ confirm: "true", transcript, entries: entriesJson, source });
   }
 
   return (
@@ -52,11 +55,17 @@ export default function TestPage() {
       <p>Message ({text.length}/1000)</p>
       <textarea className="border" rows={4} cols={70} value={text} onChange={(e) => setText(e.target.value)} />
       <br />
-      <button className="border px-2" onClick={send} disabled={busy}>
+      <button className="border px-2" onClick={() => send({ text }, "typed")} disabled={busy}>
         Send
       </button>
 
-      <p>Entries to confirm (editable JSON)</p>
+      <p>Or a voice note file (WebM, Ogg/Opus or MP4/M4A; at most 30 seconds and 2 MB)</p>
+      <input type="file" accept="audio/*,.ogg,.opus,.m4a,.webm" onChange={(e) => setAudio(e.target.files?.[0] ?? null)} />
+      <button className="border px-2" onClick={() => audio && send({ audio }, "voice")} disabled={busy || !audio}>
+        Send audio
+      </button>
+
+      <p>Entries to confirm (editable JSON), saved as source = {source}</p>
       <textarea className="border" rows={14} cols={70} value={entriesJson} onChange={(e) => setEntriesJson(e.target.value)} />
       <br />
       <button className="border px-2" onClick={confirm} disabled={busy || !entriesJson}>

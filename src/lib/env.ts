@@ -15,4 +15,7 @@ export const serverEnv = {
   anthropicModel: () => process.env.ANTHROPIC_MODEL || "claude-haiku-5-5",
   /** Password for /eval. When unset, the eval is turned off. */
   evalPassword: () => process.env.EVAL_PASSWORD || null,
+  /** Sarvam AI key for voice notes. When unset, voice notes fail with the "dobara boliye" reply. */
+  sarvamApiKey: () => process.env.SARVAM_API_KEY || null,
+  sarvamSttModel: () => process.env.SARVAM_STT_MODEL || "saaras:v3",
 };
