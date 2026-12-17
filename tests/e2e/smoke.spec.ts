@@ -396,7 +396,7 @@ test("eval page refuses a wrong password and shows the score", async ({ page }, 
   });
   await page.getByLabel("Password").fill("e2e-password");
   await page.getByRole("button", { name: "Run" }).click();
-  await expect(page.getByText(/23\/24 passed/)).toBeVisible();
+  await expect(page.getByText(/28\/29 passed/)).toBeVisible();
   await expect(page.getByRole("row", { name: /bikri 2000/ })).toContainText("Q: Bikri 2000 hi thi? A: nahi, 2900");
   await expect(page.getByText(/in \d+\.\ds/)).toBeVisible();
   await expect(page.getByRole("row", { name: /total kharcha 200/ })).toContainText("extra: stock_purchase 200");

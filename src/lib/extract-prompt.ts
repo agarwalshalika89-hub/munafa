@@ -46,6 +46,11 @@ Fields:
 Partial days are normal:
 - Vendors often send costs in the morning and sales in the evening. A message with only costs, or only sales, is complete. Never ask for the missing half: "auto 400, aloo 200, tel 300" has three cost entries, needs_clarification false and question null.
 
+Corrections inside one message:
+- When the vendor changes a number for the same item in the same message, using words like "nahi", "nahi nahi", "matlab", "sorry", "galat bola", "actually" or "I mean", record only the latest number. Do not ask a question about it: needs_clarification stays false. For example: "doodh 200, nahi nahi doodh 250" = one stock_purchase doodh 250; "auto 40 matlab 45" = one running_cost auto 45; "Gupta ji ko 100 udhaar, galat bola, 150" = one udhaar_given 150 to Gupta ji.
+- Repeating the same number ("pyaaz 150, pyaaz 150 hi tha") is a confirmation, not a second entry: record pyaaz 150 once.
+- The "aloo 150 aur 150" rule (two entries) applies only when the amounts are joined by "aur" / "and". It never applies to a correction or a repeat.
+
 Clarification:
 - If an amount is missing or unclear, keep the entry with amount null, set needs_clarification to true and ask one short question in Hindi, e.g. "Tel kitne ka tha?".
 - For every udhaar entry a person's name is required. If you cannot find the name, set counterparty to null, needs_clarification to true and ask who it was, e.g. "Kisko udhaar diya?".
