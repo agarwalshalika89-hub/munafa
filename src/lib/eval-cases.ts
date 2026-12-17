@@ -228,4 +228,45 @@ export const EVAL_CASES: EvalCase[] = [
     entries: [{ type: "sale", amount: 2900 }],
     note: "Thread: a correction replaces the earlier number",
   },
+  {
+    id: 25,
+    message: "aloo 200, tel 300, nahi nahi tel 400",
+    needs_clarification: false,
+    entries: [
+      { type: "stock_purchase", item: "aloo", amount: 200 },
+      { type: "stock_purchase", item: "tel", amount: 400 },
+    ],
+    note: "Correction inside one message: the later tel replaces the earlier one",
+  },
+  {
+    id: 26,
+    message: "bikri 1500... sorry, 1800 hui",
+    needs_clarification: false,
+    entries: [{ type: "sale", amount: 1800 }],
+    note: "Correction inside one message: one sale of 1800",
+  },
+  {
+    id: 27,
+    message: "auto 50 matlab 60",
+    needs_clarification: false,
+    entries: [{ type: "running_cost", item: "auto", amount: 60 }],
+    note: "Correction inside one message with \"matlab\"",
+  },
+  {
+    id: 28,
+    message: "Sharma ji ko 200 udhaar, galat bola, 300",
+    needs_clarification: false,
+    entries: [{ type: "udhaar_given", amount: 300, counterparty: "Sharma ji" }],
+    note: "Correction inside one message keeps the name and direction of the udhaar",
+  },
+  {
+    id: 29,
+    message: "tel 120 aur aloo 300, aloo 300 hi tha",
+    needs_clarification: false,
+    entries: [
+      { type: "stock_purchase", item: "tel", amount: 120 },
+      { type: "stock_purchase", item: "aloo", amount: 300 },
+    ],
+    note: "A repeat is not a correction and not a second entry",
+  },
 ];
