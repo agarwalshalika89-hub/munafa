@@ -25,6 +25,8 @@ export function useRecorder(handlers: {
   const [elapsed, setElapsed] = useState(0);
   const active = useRef<Active | null>(null);
   const starting = useRef(false);
+  /** False once the page is left (or hidden by Next.js). */
+  const onPage = useRef(true);
   const latest = useRef(handlers);
 
   useEffect(() => {
@@ -32,16 +34,17 @@ export function useRecorder(handlers: {
   });
 
   // Leaving the page while recording: release the mic and drop the note.
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    onPage.current = true;
+    return () => {
+      onPage.current = false;
       const a = active.current;
       if (!a) return;
       a.cancelled = true;
       finish(a);
       if (a.recorder.state !== "inactive") a.recorder.stop();
-    },
-    [],
-  );
+    };
+  }, []);
 
   function finish(a: Active) {
     a.timers.forEach((t) => window.clearInterval(t));
@@ -71,6 +74,12 @@ export function useRecorder(handlers: {
       return;
     } finally {
       starting.current = false;
+    }
+
+    // The vendor left while the browser was asking for the mic: don't record.
+    if (!onPage.current) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
     }
 
     let recorder: MediaRecorder;

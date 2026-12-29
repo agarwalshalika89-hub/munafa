@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { T, entryLabel, iconKind, rs, udhaarNote } from "@/components/ledger-view";
+import { T, entryLabel, iconKind, rs, udhaarNote } from "@/lib/ledger-labels";
 
 const hi = T.hi;
 const en = T.en;

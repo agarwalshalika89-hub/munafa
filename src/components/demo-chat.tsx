@@ -2,11 +2,13 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { MAX_AUDIO_SECONDS, NOT_HEARD } from "@/lib/audio";
+import { T, entryLabel, rs, udhaarNote } from "@/lib/ledger-labels";
 import { UDHAAR_TYPES, type ExtractedEntry, type MessageSource } from "@/lib/ledger";
 import type { Thread } from "@/lib/thread";
 import type { Summary } from "@/lib/save";
 import { speakHindi, speechSupported, summaryToHindiSpeech } from "@/lib/speech-hi";
-import { T, entryLabel, noopSubscribe, rs, udhaarNote } from "./ledger-view";
+import { noopSubscribe } from "./ledger-view";
+import type { MicControl } from "./bolo";
 import { clock, useRecorder, type RecorderProblem } from "./use-recorder";
 
 const MAX_TEXT_LENGTH = 1000;
@@ -88,12 +90,15 @@ export function DemoChat({
   vendorId,
   onSaved,
   onReset,
+  mic,
 }: {
   vendorId: string;
   /** Called after entries are saved, so the ledger can refresh. */
   onSaved: () => void;
   /** Called after the demo data is reset. */
   onReset: () => void;
+  /** A mic button outside the chat (the app's Bolo button). The chat then hides its own. */
+  mic?: MicControl;
 }) {
   const [messages, setMessages] = useState<Message[]>(greeting);
   const [input, setInput] = useState("");
@@ -104,7 +109,9 @@ export function DemoChat({
   // voice: some of it was spoken, so the entries are saved as voice.
   const [pending, setPending] = useState<{ thread: Thread; question: string; voice: boolean } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  // Voice note recordings live in the browser only, as object URLs; freed on reset and unmount.
+  // Voice note recordings live in the browser only, as object URLs. Freed on reset or when the
+  // tab closes, not in an effect cleanup: that also runs when Next.js hides this page on
+  // navigation, and the voice bubbles must still play on return.
   const audioUrls = useRef<string[]>([]);
 
   const recorder = useRecorder({
@@ -124,7 +131,17 @@ export function DemoChat({
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   }, [messages, busy]);
 
-  useEffect(() => () => freeAudio(audioUrls.current), []);
+  // Hand the recorder to the outside mic button, if there is one.
+  const toggleMic = useRef(() => {});
+  useEffect(() => {
+    toggleMic.current = () => {
+      if (!busy || recorder.recording) recorder.toggle();
+    };
+  });
+  const attachMic = mic?.attach;
+  const reportMic = mic?.report;
+  useEffect(() => attachMic?.(() => toggleMic.current()), [attachMic]);
+  useEffect(() => reportMic?.({ recording: recorder.recording, disabled: busy }), [reportMic, recorder.recording, busy]);
 
   async function post(fields: Record<string, string | Blob>): Promise<unknown> {
     const form = new FormData();
@@ -319,7 +336,7 @@ export function DemoChat({
               className="h-12 min-w-0 flex-1 rounded-full border border-neutral-300 bg-white px-4 text-base"
             />
           )}
-          <MicButton recording={recorder.recording} disabled={busy} hintId="mic-hint" onClick={recorder.toggle} />
+          {!mic && <MicButton recording={recorder.recording} disabled={busy} hintId="mic-hint" onClick={recorder.toggle} />}
           <button
             type="submit"
             disabled={locked || !input.trim()}
@@ -333,8 +350,12 @@ export function DemoChat({
         </form>
         <p id="mic-hint" className="mt-1 text-right text-xs text-neutral-500">
           {recorder.recording
-            ? "Rokne ke liye mic dobara dabaiye"
-            : `🎤 Mic dabaiye, boliye (${MAX_AUDIO_SECONDS} sec tak), phir dobara dabaiye`}
+            ? mic
+              ? "Rokne ke liye Rokein dabaiye"
+              : "Rokne ke liye mic dobara dabaiye"
+            : mic
+              ? `Bolo dabaiye, boliye (${MAX_AUDIO_SECONDS} sec tak), phir Rokein`
+              : `🎤 Mic dabaiye, boliye (${MAX_AUDIO_SECONDS} sec tak), phir dobara dabaiye`}
         </p>
 
         <div className="mt-1 flex flex-col items-center gap-0.5 text-center">
