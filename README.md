@@ -1,6 +1,6 @@
 # munafa
 
-Munafa is a profit ledger for Indian street vendors. The home page (`/`) is a public "Try Munafa" demo chat; `/api/voice` is the "brain" that turns a vendor's message into ledger entries, and `/test` is a plain test page for it.
+Munafa is a profit ledger for Indian street vendors. The app is at `/aaj`; the front page (`/`) is a public "Try Munafa" demo chat; `/api/voice` is the "brain" that turns a vendor's message into ledger entries, and `/test` is a plain test page for it.
 
 Built with Next.js (App Router, TypeScript, Tailwind) and deployed on Vercel.
 
@@ -137,7 +137,7 @@ None of the automated tests need real keys: Supabase, Claude and Sarvam are mock
 | `npm run lint` | ESLint |
 | `npm run typecheck` | `next typegen`, then `tsc --noEmit` |
 | `npm test` | Vitest unit tests (`tests/unit/`: ledger sums, labels, reply and speech text, entry validation, India dates, clarification rules, eval comparison, audio format and length checks) and route tests (`tests/routes/`: `/api/voice`, `/api/entries/[id]`, `/api/demo/reset`, `/api/eval`, with Supabase replaced by an in-memory fake and Claude and Sarvam mocked; voice notes cover WebM/Ogg/MP4 success, a real multipart request sent with Node's fetch to a local fake Sarvam, empty transcript, Sarvam failures and what gets logged, bad keys, too large, too long and wrong format, using the tiny files in `tests/helpers/audio-fixtures.ts`) |
-| `npm run test:e2e` | Playwright smoke tests (`tests/e2e/`) at 360px and 1280px. It builds the app and runs it against a fake Supabase server (`tests/e2e/fake-supabase.mjs`); Step A of `/api/voice` is stubbed in the browser. Covers the demo page, chip → read-back → Badlo → Sahi hai, voice note → "Maine suna" → Sahi hai (with a fake mic), a blocked mic, clarification, "nothing today", errors, demo reset, the ledger page, `/eval`, and no sideways scrolling. Screenshots go to `test-results/` (gitignored). |
+| `npm run test:e2e` | Playwright smoke tests (`tests/e2e/`) at 360px and 1280px. It builds the app and runs it against a fake Supabase server (`tests/e2e/fake-supabase.mjs`); Step A of `/api/voice` is stubbed in the browser. Covers the demo page, chip → read-back → Badlo → Sahi hai, voice note → "Maine suna" → Sahi hai (with a fake mic), a blocked mic, clarification, "nothing today", errors, demo reset, the ledger page, `/eval`, and no sideways scrolling; and the app (`app.spec.ts`): Home, the bottom bar, Bolo, double-size text and installing. Screenshots go to `test-results/` (gitignored). |
 
 **CI:** `.github/workflows/ci.yml` runs lint, type check, `npm test` and the build on every pull request (and on pushes to `main`). It needs no secrets.
 
@@ -155,7 +155,19 @@ Checks how well Claude reads vendor messages, using the cases in `src/lib/eval-c
 - A case can be a thread: `clarifications: [{ question, answer }]` after the message, sent to Step A as a thread (cases 23 and 24). The page shows the questions and answers under the message.
 - The page shows the score ("22/24 passed"), how long the run took, and a table of each message, pass/fail and what differed.
 
-## Home page: "Try Munafa" (`/`)
+## The app: `/aaj`, `/bolo`, `/khata`, `/samjho`, `/profile`
+
+The branded app for vendors, in `src/app/(app)/`. Until vendor access exists it shows the demo vendor's data to everyone.
+
+- **Brand:** `public/brand/` holds the logos, icons, fonts and tokens. `Munafa-Brand-Guidelines.pdf` there is the design source of truth. Colours and type sizes come from `tokens/munafa.css`; DM Sans has no Hindi letters, so Noto Sans Devanagari (downloaded from Google Fonts at build time and self-hosted) fills in. Icons are inlined in `src/components/brand-icon.tsx` so they take the text colour; a test checks they match the files.
+- **Bottom bar** (`src/components/bottom-bar.tsx`): 80px, above the phone's safe area. The gold mic is the only filled gold circle on screen.
+- **Home, `/aaj`** (`src/components/home-view.tsx`): today's profit, sales and costs, the last 7 days, the change from yesterday, today's entries and the goal. **Suno** reads today's profit aloud in Hindi with the browser's speech (`src/lib/speech-hi.ts`, as in the ledger). It reads the same data as the ledger page (`getLedger`); the few sums are in `src/lib/home.ts`. No AI. Before today's first sale it shows costs, never a loss. The change is hidden when yesterday has no row or today has no sale; the goal is hidden when the vendor has none.
+- **Corrections:** an entry edited in the ledger shows "badla gaya". The old amount isn't stored, so it can't be shown.
+- **Bolo, `/bolo`** (`src/components/bolo.tsx`): the demo chat, recording with the gold mic. Tapping Bolo on any tab opens it and starts recording; opening the address directly doesn't. Leaving the page drops the recording.
+- **Khata, Samjho, Profile** are placeholders; Khata links to the full ledger page.
+- **Installing:** `src/app/manifest.ts` makes the site installable. The installed app opens `/aaj` with no browser bar. There is no offline mode.
+
+## Demo page: "Try Munafa" (`/`)
 
 A public page, no login, that lets anyone try Munafa as Raju, the demo vendor (`00000000-0000-0000-0000-000000000001`).
 
@@ -172,6 +184,8 @@ The chat and layout are in `src/components/demo-chat.tsx` and `src/components/de
 ## `POST /api/demo/reset`
 
 Calls the Supabase function `reset_demo()` with the secret key (the browser can't call it directly). Returns `{ "reset": true }`, or `{ "error": "..." }` with 500. Requests a browser marks as coming from another website (`Sec-Fetch-Site`) get 403.
+
+The function's SQL is in `supabase/reset_demo.sql`; run it by hand in the Supabase SQL editor after changing it. It dates the demo entries from today in India: the 6 days before today have entries, today is empty. Udhaar and tips come from the first version of the function, kept in the database as `reset_demo_base()`. Dates are set when the demo is reset, so press "Demo reset karo" to bring an old demo up to date.
 
 ## Ledger page: `/ledger/<vendor_id>`
 

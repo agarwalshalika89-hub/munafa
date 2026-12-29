@@ -1,0 +1,32 @@
+@font-face{font-family:"DM Sans";src:url("../fonts/DMSans_400Regular.ttf");font-weight:400;font-display:swap}
+@font-face{font-family:"DM Sans";src:url("../fonts/DMSans_700Bold.ttf");font-weight:700;font-display:swap}
+:root {
+  --munafa-green: #004C39;
+  --munafa-gold: #FFB331;
+  --munafa-white: #FFFFFF;
+  --munafa-ink: #122B25;
+  --munafa-muted: #4D635C;
+  --munafa-mint: #E3F5E9;
+  --munafa-line: #DCE6E1;
+  --munafa-error: #A32922;
+  --munafa-pressed: #00392B;
+  --munafa-positive: #006348;
+  --munafa-gutter: 20px;
+  --munafa-gap: 12px;
+  --munafa-unit: 4px;
+  --munafa-corner: 12px;
+  --munafa-tap: 48px;
+  --munafa-button: 52px;
+  --munafa-mic: 60px;
+  --munafa-icon: 24px;
+  --munafa-stroke: 2px;
+  --munafa-nav: 80px;
+}
+.munafa-profit {font: 700 3.5rem/1.1429 "DM Sans",sans-serif;}
+.munafa-title {font: 700 1.75rem/1.2857 "DM Sans",sans-serif;}
+.munafa-amount {font: 700 1.375rem/1.2727 "DM Sans",sans-serif;}
+.munafa-heading {font: 700 1.125rem/1.3333 "DM Sans",sans-serif;}
+.munafa-body {font: 400 1.0rem/1.5000 "DM Sans",sans-serif;}
+.munafa-action {font: 700 1.0rem/1.3750 "DM Sans",sans-serif;}
+.munafa-helper {font: 400 0.875rem/1.4286 "DM Sans",sans-serif;}
+.munafa-tab {font: 700 0.8125rem/1.3846 "DM Sans",sans-serif;}

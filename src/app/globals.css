@@ -22,3 +22,82 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* ---------- Munafa app (src/app/(app)). Values come from public/brand/tokens/munafa.css. ---------- */
+
+@theme inline {
+  --color-evergreen: var(--munafa-green);
+  --color-gold: var(--munafa-gold);
+  --color-ink: var(--munafa-ink);
+  --color-muted: var(--munafa-muted);
+  --color-mint: var(--munafa-mint);
+  --color-line: var(--munafa-line);
+  --color-danger: var(--munafa-error);
+  --color-pressed: var(--munafa-pressed);
+  --color-positive: var(--munafa-positive);
+}
+
+.munafa-app {
+  /* The bar, plus the part of the mic that stands above it. */
+  --app-bar: calc(var(--munafa-nav) + env(safe-area-inset-bottom));
+  --app-mic-rise: 16px;
+  /* Text column: full width on phones, centred on wider screens. */
+  --app-column: min(100vw, 480px);
+  flex: 1;
+  background: var(--munafa-white);
+  color: var(--munafa-ink);
+}
+
+/* The brand has no dark version: keep the page behind the app light too. */
+html:has(.munafa-app),
+body:has(.munafa-app) {
+  background: #ffffff;
+}
+
+/* The token classes name DM Sans only; add the Hindi fallback. */
+.munafa-app,
+.munafa-app [class*="munafa-"] {
+  font-family: "DM Sans", var(--font-devanagari), system-ui, sans-serif;
+}
+
+.munafa-app :focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.app-column {
+  width: 100%;
+  max-width: 480px;
+  margin-inline: auto;
+  padding-left: max(var(--munafa-gutter), env(safe-area-inset-left));
+  padding-right: max(var(--munafa-gutter), env(safe-area-inset-right));
+}
+
+/* Keeps the last line of a page clear of the bottom bar and the mic. */
+.app-main {
+  padding-bottom: calc(var(--app-bar) + var(--app-mic-rise) + 24px);
+}
+
+.app-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--munafa-button);
+  padding: 8px 20px;
+  border-radius: var(--munafa-corner);
+  background: var(--munafa-green);
+  color: var(--munafa-white);
+  text-align: center;
+  touch-action: manipulation;
+}
+.app-button:hover,
+.app-button:active {
+  background: var(--munafa-pressed);
+}
+.munafa-app .app-button:focus-visible {
+  outline-color: var(--munafa-green);
+}
+.munafa-app .bar-label {
+  font-size: min(0.8125rem, 4.4vw, 21px);
+  line-height: 1.3846;
+}
