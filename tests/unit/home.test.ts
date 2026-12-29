@@ -97,7 +97,7 @@ describe("home screen", () => {
 
   it("shows costs, not a loss, before the first sale", () => {
     const page = text({ todayTotals: totals(0, 600) });
-    expect(page).toContain("Aaj ka kharcha ₹600 Bikri abhi baaki hai");
+    expect(page).toContain("Aaj ka kharcha ₹600 Bikri abhi baaki hai Suno");
     expect(page).not.toMatch(/nuksaan|Kal se/);
   });
 

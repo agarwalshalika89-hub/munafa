@@ -1,10 +1,13 @@
+import Image from "next/image";
 import Link from "next/link";
 import type { EntryType } from "@/lib/ledger";
 import type { LedgerData, LedgerEntry } from "@/lib/ledger-view";
 import { DAY, DAY_NUM, T, dateOf, entryLabel, rs, udhaarNote } from "@/lib/ledger-labels";
+import { todayProfitSpeech } from "@/lib/speech-hi";
 import { changeFromYesterday, dateRange, entriesOn, entrySign, goalProgress, todayState } from "@/lib/home";
 import { BrandIcon, type IconName } from "./brand-icon";
 import { ScreenHeader } from "./screen-header";
+import { SunoButton } from "./suno-button";
 
 const t = T.hi;
 
@@ -47,22 +50,41 @@ function Today({ data }: { data: LedgerData }) {
   const amount = totals && rs(state === "costs-only" ? totals.costs : totals.profit);
   const heading = { empty: t.todayProfit, profit: t.todayProfit, loss: t.todayLoss, "costs-only": t.todayCosts }[state];
 
+  // The profit comes first: the cart gives way to amounts of ₹10,000 and more.
+  const cart = amount && emWidth(amount) > 4 ? 120 : 150;
+
   return (
     <>
-      <h1 className="munafa-heading mt-2">{heading}</h1>
-      {amount ? (
-        <p className="munafa-profit whitespace-nowrap tabular-nums" style={oneLine(3.5, amount, COLUMN)}>
-          {amount}
-        </p>
-      ) : (
-        <p className="munafa-title mt-1">{t.noEntryToday}</p>
-      )}
-      {state === "costs-only" && <p className="munafa-body mt-1">{t.salesPending}</p>}
-      {state === "empty" && <p className="munafa-body mt-1">Bolo dabaiye aur aaj ka hisaab bataiye.</p>}
-      <dl className="mt-4 flex flex-wrap overflow-hidden border-t border-white/25 py-3">
-        <Total icon="income" label={t.sales} amount={totals?.sales ?? 0} />
-        <Total icon="expense" label="Kharcha" amount={totals?.costs ?? 0} />
-      </dl>
+      <div className="flex items-center gap-2">
+        <div className="min-w-0 flex-1">
+          <h1 className="munafa-heading">{heading}</h1>
+          {amount ? (
+            <p className="munafa-profit whitespace-nowrap tabular-nums" style={oneLine(3.5, amount, `(${COLUMN} - ${cart + 8}px)`)}>
+              {amount}
+            </p>
+          ) : (
+            <p className="munafa-amount mt-1">{t.noEntryToday}</p>
+          )}
+          {state === "costs-only" && <p className="munafa-body">{t.salesPending}</p>}
+          <SunoButton text={todayProfitSpeech(totals)} />
+        </div>
+        <Image
+          src="/brand/thela-on-green.svg"
+          alt=""
+          width={cart}
+          height={Math.round((cart * 220) / 240)}
+          unoptimized
+          loading="eager"
+          className="shrink-0"
+        />
+      </div>
+      {state === "empty" && <p className="munafa-body mt-3">Bolo dabaiye aur aaj ka hisaab bataiye.</p>}
+      <div className="mt-4 overflow-hidden border-t border-white/25 py-3">
+        <dl className="-ml-[21px] flex flex-wrap">
+          <Total icon="income" label={t.sales} amount={totals?.sales ?? 0} />
+          <Total icon="expense" label="Kharcha" amount={totals?.costs ?? 0} />
+        </dl>
+      </div>
     </>
   );
 }
@@ -70,7 +92,7 @@ function Today({ data }: { data: LedgerData }) {
 function Total({ icon, label, amount }: { icon: IconName; label: string; amount: number }) {
   // The line on the left divides the two; on the first of a row it falls outside and is clipped.
   return (
-    <div className="-ml-px flex min-w-fit flex-1 items-center gap-2.5 border-l border-white/25 py-1 pr-3 [&:nth-child(2)]:pl-5">
+    <div className="flex min-w-fit flex-1 items-center gap-2.5 border-l border-white/25 py-1 pl-[20px] pr-[10px]">
       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/15">
         <BrandIcon name={icon} className="h-5 w-5" />
       </span>

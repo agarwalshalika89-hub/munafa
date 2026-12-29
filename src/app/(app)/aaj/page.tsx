@@ -44,7 +44,7 @@ function HomeSkeleton() {
   return (
     <div aria-busy="true">
       <ScreenHeader>
-        <div className="h-[196px]" />
+        <div className="h-[244px]" />
       </ScreenHeader>
       <div className="app-column animate-pulse pt-5 motion-reduce:animate-none">
         <div className="h-36 rounded-[var(--munafa-corner)] bg-mint" />

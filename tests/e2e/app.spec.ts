@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { expectNoSidewaysScroll, fakeMic, NORMAL_DAY, stubStepA } from "./helpers";
+import { expectNoSidewaysScroll, fakeMic, NORMAL_DAY, recordSpeech, stubStepA } from "./helpers";
 
 /** The app shell (bottom bar), Home, Bolo and the installable app. */
 
@@ -52,6 +52,52 @@ test("Home shows today's numbers and a correction in words", async ({ page }, te
   await expectNoSidewaysScroll(page);
   await page.screenshot({ path: testInfo.outputPath("home.png") });
   await page.screenshot({ path: testInfo.outputPath("home-full.png"), fullPage: true });
+});
+
+test("Home header: the cart beside the profit, and Suno reads it in Hindi", async ({ page }, testInfo) => {
+  await recordSpeech(page);
+  const spoken = () => page.evaluate(() => (window as unknown as { __spoken: { text: string; lang: string }[] }).__spoken);
+  const suno = page.getByRole("button", { name: "Suno" });
+
+  await page.goto("/aaj");
+  await suno.click();
+  await expect.poll(spoken).toEqual([{ text: "आज अभी कोई एंट्री नहीं", lang: "hi-IN" }]);
+
+  await saveNormalDay(page);
+  await page.goto("/aaj");
+  await suno.click();
+  await expect.poll(spoken).toEqual([{ text: "आज का मुनाफ़ा 920 रुपये", lang: "hi-IN" }]);
+  await expect(suno).toHaveCSS("min-height", "52px");
+
+  /** The profit on one line, left of the cart, with Suno under it. */
+  const checkLayout = async (amount: string, cartWidth: number) => {
+    const cart = page.locator('img[src*="thela-on-green"]');
+    await expect(cart).toBeVisible();
+    await expect.poll(() => cart.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+    const c = (await cart.boundingBox())!;
+    const range = await page.locator(".munafa-profit").evaluate((el) => {
+      const r = document.createRange();
+      r.selectNodeContents(el);
+      const { right, bottom } = r.getBoundingClientRect();
+      return { right, bottom, text: el.textContent };
+    });
+    expect(range.text).toBe(amount);
+    expect(c.width).toBeCloseTo(cartWidth, 0);
+    expect(range.right).toBeLessThanOrEqual(c.x);
+    expect((await suno.boundingBox())!.y).toBeGreaterThanOrEqual(range.bottom - 12);
+    await expectNoSidewaysScroll(page);
+  };
+  await checkLayout("₹920", 150);
+
+  // A very big day: profit becomes 1,25,000.
+  const entries = [{ type: "sale", item: null, quantity: null, unit: null, amount: 124080, counterparty: null, paid_by: null }];
+  const res = await page.request.post("/api/voice", {
+    multipart: { vendor_id: "00000000-0000-0000-0000-000000000001", channel: "web_demo", confirm: "true", transcript: "x", entries: JSON.stringify(entries) },
+  });
+  expect(res.ok()).toBe(true);
+  await page.goto("/aaj");
+  await checkLayout("₹1,25,000", 120);
+  await page.screenshot({ path: testInfo.outputPath("home-big.png") });
 });
 
 test("bottom bar: sizes, tabs and the active tab", async ({ page }, testInfo) => {
