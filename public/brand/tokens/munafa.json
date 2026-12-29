@@ -1,0 +1,69 @@
+{
+  "color": {
+    "green": "#004C39",
+    "gold": "#FFB331",
+    "white": "#FFFFFF",
+    "ink": "#122B25",
+    "muted": "#4D635C",
+    "mint": "#E3F5E9",
+    "line": "#DCE6E1",
+    "error": "#A32922",
+    "pressed": "#00392B",
+    "positive": "#006348"
+  },
+  "dp": {
+    "gutter": 20,
+    "gap": 12,
+    "unit": 4,
+    "corner": 12,
+    "tap": 48,
+    "button": 52,
+    "mic": 60,
+    "icon": 24,
+    "stroke": 2,
+    "nav": 80
+  },
+  "fontFamily": "DM Sans",
+  "type": {
+    "profit": {
+      "sizeSp": 56,
+      "lineSp": 64,
+      "weight": 700
+    },
+    "title": {
+      "sizeSp": 28,
+      "lineSp": 36,
+      "weight": 700
+    },
+    "amount": {
+      "sizeSp": 22,
+      "lineSp": 28,
+      "weight": 700
+    },
+    "heading": {
+      "sizeSp": 18,
+      "lineSp": 24,
+      "weight": 700
+    },
+    "body": {
+      "sizeSp": 16,
+      "lineSp": 24,
+      "weight": 400
+    },
+    "action": {
+      "sizeSp": 16,
+      "lineSp": 22,
+      "weight": 700
+    },
+    "helper": {
+      "sizeSp": 14,
+      "lineSp": 20,
+      "weight": 400
+    },
+    "tab": {
+      "sizeSp": 13,
+      "lineSp": 18,
+      "weight": 700
+    }
+  }
+}
