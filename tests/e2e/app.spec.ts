@@ -25,7 +25,7 @@ test("Home before any entry today", async ({ page }, testInfo) => {
   await expect(page.getByText("Aaj abhi koi entry nahi")).toBeVisible();
   await expect(page.getByText(/Kal se/)).toHaveCount(0);
   await expect(page.getByText("−1,080", { exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Naya thela" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "School fees" })).toBeVisible();
   await expectNoSidewaysScroll(page);
   await page.screenshot({ path: testInfo.outputPath("home-empty.png"), fullPage: true });
 });
@@ -97,6 +97,12 @@ test("Home header: the cart beside the profit, and Suno reads it in Hindi", asyn
   expect(res.ok()).toBe(true);
   await page.goto("/aaj");
   await checkLayout("₹1,25,000", 120);
+
+  // Far past the ₹15,000 goal: the bar is full, never wider than its track.
+  const bar = page.getByRole("progressbar", { name: "School fees" });
+  await expect(bar).toHaveAttribute("aria-valuenow", "100");
+  const widths = await bar.evaluate((el) => [el.getBoundingClientRect().width, el.firstElementChild!.getBoundingClientRect().width]);
+  expect(widths[1]).toBeCloseTo(widths[0], 0);
   await page.screenshot({ path: testInfo.outputPath("home-big.png") });
 });
 

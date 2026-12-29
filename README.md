@@ -185,6 +185,8 @@ The chat and layout are in `src/components/demo-chat.tsx` and `src/components/de
 
 Calls the Supabase function `reset_demo()` with the secret key (the browser can't call it directly). Returns `{ "reset": true }`, or `{ "error": "..." }` with 500. Requests a browser marks as coming from another website (`Sec-Fetch-Site`) get 403.
 
+The function's SQL is in `supabase/reset_demo.sql`; run it by hand in the Supabase SQL editor after changing it. It dates the demo entries from today in India: the 6 days before today have entries, today is empty. Udhaar and tips come from the first version of the function, kept in the database as `reset_demo_base()`. Dates are set when the demo is reset, so press "Demo reset karo" to bring an old demo up to date.
+
 ## Ledger page: `/ledger/<vendor_id>`
 
 A mobile-first page (works at 360px) that reads the ledger on the server. Until vendor access (link and PIN) is built, only the demo vendor `00000000-0000-0000-0000-000000000001` is allowed; any other id shows "Not found". "Today" is always today in India (`Asia/Kolkata`).

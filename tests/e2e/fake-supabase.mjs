@@ -55,7 +55,7 @@ function udhaarBalances() {
 }
 
 const tables = () => ({
-  vendors: [{ id: VENDOR, name: "Raju Chaat Corner", goal_text: "Naya thela", goal_amount: 15000 }],
+  vendors: [{ id: VENDOR, name: "Raju Chaat Corner", goal_text: "School fees", goal_amount: 15000 }],
   daily_totals: dailyTotals(),
   entries,
   udhaar_balances: udhaarBalances(),
